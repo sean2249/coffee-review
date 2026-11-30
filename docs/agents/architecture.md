@@ -198,7 +198,7 @@ numbers) to `--danger`.
 
 ## Shop notes
 
-What goes in `shop_notes` is in `CLAUDE.md`'s Editing checklist. Its editor is
+The `shop_notes` editor is
 `initTagSections(container)`, mounted by the shop detail page and by the tasting form's
 我的店家筆記 card (`refreshFormShopNote` → `mountFormShopNote`, which expands when the shop
 has no note yet and collapses when it does; the form only upserts it when

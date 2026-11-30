@@ -137,7 +137,8 @@ describe('renderSessionDetail', () => {
             ...session,
             cups: [
                 oldCup({ id: 'k1', code: 'A', coe_total: 84, evaluations: oldEvaluations({ flavor: 7 }) }),
-                newCup({ id: 'k2', code: 'B', position: 1, coe_total: 81,
+                // 尾韻還沒判斷 → 未評分（現在的表單存不出「有總分但沒評完」的杯）
+                newCup({ id: 'k2', code: 'B', position: 1,
                     evaluations: newEvaluations({
                         aroma: 0, flavor: 1, cleanness: 0, acidity: 0, sweetness: 0, mouthfeel: 0, balance: 0,
                     }) }),
