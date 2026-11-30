@@ -154,6 +154,7 @@ describe('renderSessionDetail', () => {
         expect(valueOf(cups[0], '風味')).toBe('2.0'); // 舊 7 → +2
         expect(valueOf(cups[1], '風味')).toBe('1.0');
         expect(valueOf(cups[1], '尾韻')).toBe('—');
+        expect(cups[1].querySelector('.session-cup-head').textContent).toContain('未評分');
     });
 
     // review #183：沒評分的舊杯存著 8 個預設 5（以前的表單每次都存），詳情頁不能顯示成 8 個 0.0。

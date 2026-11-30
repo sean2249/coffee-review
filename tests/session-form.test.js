@@ -354,7 +354,7 @@ describe('8 項調整分（#183）', () => {
     beforeEach(() => mount());
 
     // tests/fixtures/rows.js 的新杯照抄 app.js 的版號、8 項與描述標籤，這裡鎖住兩邊一致。
-    // 只比 key：單選 '' / 多選 [] 的值沒有鎖，改了選項型別要記得改 rows.js。
+    // 只比 key，不比值（score、notes、flavors、單選 '' / 多選 []）：改了選項型別要記得改 rows.js。
     it('測試資料的新杯跟著 app.js：版號、8 項、描述標籤', () => {
         const current = win.eval('ADJUSTMENT_SCHEMA.session_cup');
         expect(newCup().schema_version).toBe(current);

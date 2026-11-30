@@ -198,11 +198,10 @@ numbers) to `--danger`.
 
 ## Shop notes
 
-The `shop_notes` editor is
-`initTagSections(container)`, mounted by the shop detail page and by the tasting form's
-我的店家筆記 card (`refreshFormShopNote` → `mountFormShopNote`, which expands when the shop
-has no note yet and collapses when it does; the form only upserts it when
-`formShopNoteIsDirty()`). Payload assembly is `buildShopNotePayload` /
+The `shop_notes` editor is `initTagSections(container)`, mounted by the shop detail page
+and by the tasting form's 我的店家筆記 card (`refreshFormShopNote` → `mountFormShopNote`, which
+expands when the shop has no note yet and collapses when it does; the form only upserts it
+when `formShopNoteIsDirty()`). Payload assembly is `buildShopNotePayload` /
 `applyShopNoteToEditor`.
 
 ## Flavor wheel
