@@ -33,3 +33,29 @@ Check: tests exist for all three paths, and they assert `location.hash`, the ren
 view and `history.length`.
 
 Why: the 沖煮 / 品鑑 leave prompt took three review rounds, one per path (#169).
+
+## Shared module state is reset where every view mounts
+
+Module-level objects that several views share (`adjustState`, `state.currentForm`, and
+the like) are reset field by field in the common init that every view runs on mount
+(for `adjustState`, `initAdjustmentWidget`). The view that writes a field relies on
+that init to clear it, so the next view starts clean whichever view came before.
+
+Check: for every field of a shared object the diff writes, find the line in the common
+init that resets it, and a test that mounts another view after the writing one and sees
+the reset value.
+
+Why: after viewing an old 杯測 cup, `adjustState.legacyCup` stayed set, and the next
+new 沖煮 form opened with all 8 rows disabled (#183).
+
+## UI changes match the issue's design source and the author's decisions
+
+A diff that changes what the user sees matches the issue's 「設計來源」 line (the
+Design artifact and artboard) as amended by every later 「作者決定」 comment from the
+repo owner, newest first. The convention is in `docs/agents/issue-tracker.md`.
+
+Check: open the design source and the 「作者決定」 comments; each visible difference
+from them is listed under Deviations in the PR, with the reason.
+
+Why: #173 was first built without the #169 Design artifact; glow, borders and palette
+then changed several times, and only the author's comments on the issue kept track.

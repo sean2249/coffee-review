@@ -83,134 +83,65 @@ Personal coffee review/cupping web app (CoE-inspired). Vanilla JS SPA served by 
 Cloudflare Worker that is also the API, backed by D1. Login is Cloudflare Access.
 PWA-installable. All UI text is Traditional Chinese — keep it that way when editing.
 
-## Tech stack
+## Stack and its traps
 
-- **Frontend: no build, no framework**: vanilla ES2022 JS in `public/app.js`, classic
-  `<script>` (not a module). Bootstrap 5.3 CSS+JS and Bootstrap Icons from jsDelivr CDN.
-  There is no bundler and no client-side config file — the app talks to `/api/*` on its
-  own origin, so there is no base URL, no CORS, and no credential in the browser.
-- **Worker**: TypeScript + Hono in `src/worker/`, hand-written SQL against D1 (no ORM).
-  Bundled by wrangler's esbuild at `wrangler deploy` time; that is the only "build".
-- **D1**: schema in `migrations/`, applied by `wrangler d1 migrations apply`. The
-  Postgres → SQLite translation rules are documented at the top of
-  `migrations/0001_init.sql`.
-  **Triggers cannot go in `migrations/`**: D1's `/query` endpoint — the one
-  `migrations apply` uses — cannot parse `create trigger … begin … end;` and returns
-  `incomplete input`. They live in `schema/triggers.sql`, applied through
-  `d1 execute --file` (the `/import` endpoint) from three places that must stay in
-  sync: the `db:migrate:*` npm scripts, `test/worker/setup.ts`, and `deploy.yml`.
-  That file uses `create trigger if not exists` so re-running is safe, and holds
-  **one statement per trigger** — nothing splits statements in it.
-- **Auth**: Cloudflare Access (Google IdP) in front of `coffee.kiwi-walk.com`; the Worker
-  re-verifies the forwarded JWT (`src/worker/lib/access.ts`, a dependency-free JWKS
-  verifier) so a misconfigured Access application fails closed.
-- **PWA**: `public/manifest.json` + `public/sw.js` (navigations are network-first so an
-  expired Access session can redirect to login; stale-while-revalidate for the app
-  shell; same-origin `/api/*` and `/cdn-cgi/*` are passed straight through — see
-  `shouldBypass`). On localhost the page registers no service worker (and removes a
-  leftover one) so previews never serve a stale `app.js`; add `?sw=1` to test PWA behaviour
-  (it sticks for that tab and a duplicated tab; `?sw=0` turns it off).
-- **Tooling**: ESLint flat config + typescript-eslint for `src/worker/**`, Stylelint,
-  `tsc -p tsconfig.worker.json` for typecheck. **Vitest with two projects**
-  (`vitest.config.ts`): `app` runs the existing jsdom tests in `tests/` (environment is
-  `node` — `tests/load-app.js` builds its own JSDOM and runs `public/app.js` as a classic
-  script in a vm context), `worker` runs `test/worker/**` inside real workerd with a
-  miniflare-backed D1 via `@cloudflare/vitest-pool-workers`. **End-to-end**: Playwright +
-  Chromium (`playwright.config.js`, specs in `e2e/`) against `scripts/e2e-server.mjs` — a
-  local `wrangler dev` on a fresh D1 (`.wrangler/e2e-state`) with a seeded fake shop; for what
-  only a real browser shows (computed colors, the full 杯測 flow).
-  `package.json` sets `"type": "module"` package-wide, but the browser files
-  (`public/app.js`, `public/sw.js`) are classic scripts — ESLint's per-file overrides set
-  `sourceType: 'script'` to match.
-- **CI**: `ci.yml` runs typecheck + lint + test + `wrangler deploy --dry-run` (no API
-  token needed) on every push/PR; `deploy.yml` applies D1 migrations, hard-fails if the
-  `ACCESS_*` repo variables are empty, then deploys. Do **not** connect the Worker to the
-  repo in the Cloudflare dashboard (Workers Builds) — that would be a second deploy source
-  fighting GitHub Actions.
-
-## File layout
-
-```
-public/            everything the browser loads (this is the assets directory)
-  index.html       markup + <template> blocks for form/modal; mounts to <main id="app">
-  app.js           router, views, api layer (fetch), scoring widgets, flavor wheel
-  styles.css       design tokens (:root) + section-banner-commented blocks
-  sw.js            service worker (cache name bumped by VERSION constant)
-  manifest.json    PWA manifest
-  icons/           192/512 PNG + source SVG
-src/worker/        index.ts (Hono) + routes/ + lib/{access,auth,columns,errors,json,sql,users}.ts
-src/shared/        json-columns.js — array/jsonb/timestamp manifest
-migrations/        D1 schema (0001_init.sql). Add new files; never edit applied ones.
-schema/triggers.sql triggers — cannot live in migrations/, see Tech stack
-tests/             jsdom unit tests + load-app.js harness
-test/worker/       workerd tests (separate directory so the include globs cannot overlap)
-e2e/               Playwright specs + helpers (palette expected values come from #173)
-wrangler.jsonc     assets + D1 + rate limit + routes + Access vars
-.dev.vars.example  copy → .dev.vars (gitignored)
-.github/workflows  ci.yml + deploy.yml + issue-workflow callers (issue-status,
-                   needs-info-reply → sean2249/skills reusable workflows)
-.github/           pull_request_template.md + dependabot.yml
-docs/agents/       architecture details + issue-tracker, triage-labels, domain docs for the agent skills
-scripts/           dev-worktree.mjs (per-worktree local dev setup)
-.claude/settings.json  permissions.deny for secret files (the only tracked file in .claude/)
-README.md          architecture, local dev, deploy
-purpose.md, 口感.md design notes (Chinese)
-CODING_STANDARDS.md review-only rules (read by the code-review skill)
-```
+- **No build, no framework.** `public/app.js` and `public/sw.js` are classic scripts, not
+  modules, although `package.json` sets `"type": "module"` (ESLint's per-file overrides set
+  `sourceType: 'script'`). Bootstrap 5.3 and Bootstrap Icons come from jsDelivr. The app
+  calls `/api/*` on its own origin: no base URL, no CORS, no credential in the browser. The
+  Worker (`src/worker/`, Hono) uses hand-written SQL against D1, no ORM; wrangler's esbuild
+  at deploy time is the only build.
+- **Triggers cannot go in `migrations/`**: D1's `/query` endpoint, which
+  `migrations apply` uses, cannot parse `create trigger … begin … end;` and returns
+  `incomplete input`. They live in `schema/triggers.sql`, one
+  `create trigger if not exists` statement per trigger (nothing splits statements), applied
+  with `d1 execute --file` from three places that must stay in sync: the `db:migrate:*` npm
+  scripts, `test/worker/setup.ts`, and `deploy.yml`. The Postgres → SQLite translation rules
+  are at the top of `migrations/0001_init.sql`.
+- **Auth**: Cloudflare Access (Google IdP) in front of the app; the Worker re-verifies the
+  forwarded JWT (`src/worker/lib/access.ts`) so a misconfigured Access application fails
+  closed. Locally there is no Access: with both `ACCESS_*` vars empty, `requireAccess` takes
+  its `open` branch and the identity is `.dev.vars`'s `DEV_USER_EMAIL`. **Unset it and every
+  request 503s**, deliberately, so nothing ever runs unowned. Once `ACCESS_AUD` is set,
+  `DEV_USER_EMAIL` is ignored by an explicit code check.
+- **PWA**: `public/sw.js` is network-first for navigations (so an expired Access session can
+  redirect to login), stale-while-revalidate for the app shell, and passes same-origin
+  `/api/*` and `/cdn-cgi/*` straight through (`shouldBypass`). Anything that changes
+  `APP_SHELL` or app-shell URLs bumps `VERSION` at its top. On localhost the page registers
+  no service worker (and removes a leftover one) so previews never serve a stale `app.js`;
+  `?sw=1` turns it on for that tab, `?sw=0` off.
+- **Tests**: Vitest has two projects (`vitest.config.ts`). `app` runs `tests/` in
+  environment `node`: `tests/load-app.js` builds its own JSDOM and runs `public/app.js` in a
+  vm context. `worker` runs `test/worker/` inside real workerd with a miniflare D1 (a
+  separate directory so the include globs cannot overlap). Playwright (`e2e/`) runs against
+  `scripts/e2e-server.mjs`, a local `wrangler dev` on a fresh D1 with a seeded shop, for
+  what only a real browser shows (computed colors, whole flows).
+- **Deploy**: GitHub Actions (`deploy.yml`) is the only deploy source. The Worker stays
+  unconnected from the repo in the Cloudflare dashboard (Workers Builds), which would be a
+  second source fighting it.
+- **Local dev**: in a worktree, `npm run dev:worktree` (its own `.dev.vars`, local D1 and
+  port). Otherwise copy `.dev.vars.example` to `.dev.vars`, then `npm run db:migrate:local`
+  and `npm run dev`. `.dev.vars` is gitignored; never commit credentials.
 
 ## Architecture
 
-**Hash router** (`renderRoute` in `app.js`; search by function name if needed). Routes:
-
-| Route | View |
-|---|---|
-| `#/records` (default) | List with type + shop filters |
-| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable |
-| `#/cupping/<id>` / `#/tasting/<id>` | Read-only detail (no edit/delete UI) |
-| `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
-| `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
-| `#/me` | Google sign-in / sign-out |
-| `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
-| `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
-
-Every data route is gated by `renderAccessGate(root)` — it renders the sign-in prompt
-when `state.user` is null and returns `true`, so the caller bails before issuing any
-query. Access already blocks unauthenticated traffic at the edge, so that branch only
-happens while `/api/me` is in flight or if it failed; the button is a reload. Bootstrap
-`await`s `initAuth()` before the first `renderRoute()`, otherwise a signed-in user's
-first paint would be the sign-in prompt.
-
 **Three record types.** Keys vs. UI labels live in `TYPE_LABELS`: `cupping` = **沖煮**
-(one bean per record; key/table/route keep the old name, no migration), `tasting` = 品鑑,
-`session` = **杯測** (one session, many coded cups). On shop pages a session is flattened by
-`flattenSessionCups` into `session_cup` rows, because the bean-source shop lives on each cup.
-
-**API layer**: `apiFetch` in `public/app.js` is the single network exit — same origin,
-`credentials: 'same-origin'` to carry Access's `CF_Authorization` cookie. When Access's
-session expires, `/api/*` returns the login page as HTML; `apiFetch` detects that and
-calls `location.reload()` so the browser walks through Access again (this replaces token
-refresh). Errors carry `code`, which the Worker maps back from D1 constraint failures to
-the Postgres SQLSTATEs `23505` / `23503` that two `catch` blocks in app.js branch on.
-The `api` object is a thin wrapper over `apiFetch`; every fetch-by-id endpoint returns
-`200 null` for a missing row (matching the old `.maybeSingle()`), so app.js never has to
-handle status codes.
-
-**Ownership is server-side.** There is no RLS. `requireAccess` verifies the Access JWT,
-`withUser` resolves its email to `users.id`, and every owned-table query carries
-`and user_id = ?`. `user_id` / `created_by` are stamped by the Worker and the client
-literally cannot send them — `src/worker/lib/columns.ts` is a per-table write whitelist.
-`test/worker/` has a "can't see another user's data" case for every owned table; keep it
-that way, a missing `and user_id = ?` is a silent cross-user leak with no error message.
+(one bean per record; key / table / route keep the old name, no migration),
+`tasting` = 品鑑, `session` = **杯測** (one session, many coded cups).
 
 Area details live in `docs/agents/architecture.md`. Read its section before changing:
 
+- **Routes and the access gate**: the route table, `renderAccessGate`.
+- **API layer and ownership**: `apiFetch`, error codes, how the Worker stamps the owner.
 - **沖煮 / 品鑑 form and scoring**: `#tpl-form`, adjustment scores, old-record conversion,
   leave prompt, the shared `bindFormHandlers`.
-- **杯測場次 form and session save**: `#tpl-session-form`, per-cup widgets, `PUT /api/sessions/:id`.
-- **Flavor wheel**: the persisted flavor-id shape.
+- **杯測場次 form and session save**: `#tpl-session-form`, per-cup widgets, old cups,
+  `PUT /api/sessions/:id`, test fixtures.
 - **Shared visuals**: one source per shared meaning (tier / record-type / danger colors,
   adjustment levels, flavor colors, type names), plus every place that shows a tier.
-- **State** and the **Google Places proxy**.
+- **Shop notes**, **Flavor wheel**, **State**, **Google Places proxy**.
+
+Review-time rules are in `CODING_STANDARDS.md`.
 
 ## Conventions
 
@@ -230,33 +161,6 @@ Area details live in `docs/agents/architecture.md`. Read its section before chan
   consistent so the file stays scannable.
 - Style tokens: prefer `var(--accent)`, `var(--text-muted)`, `var(--radius-md)` etc. from
   the `:root` block over hardcoded values.
-
-## Workflow
-
-```bash
-npm install
-cp .dev.vars.example .dev.vars   # DEV_USER_EMAIL (+ optional GOOGLE_MAPS_API_KEY)
-npm run db:migrate:local         # create/refresh the local D1
-npm run dev                      # wrangler dev → http://localhost:8787
-npm run dev:worktree             # in a worktree: .dev.vars + local D1 + its own port (-- --setup: prepare only)
-
-npm run lint                     # lint:js + lint:css
-npm run typecheck                # tsc, Worker only
-npm test                         # vitest run — both projects (jsdom + workerd)
-npm run test:e2e                 # Playwright (first time: npx playwright install chromium)
-```
-
-`wrangler dev` serves `public/` and `/api/*` on one origin, so there is no second dev
-server and still no frontend build step.
-
-Locally there is no Cloudflare Access: with both `ACCESS_*` vars empty `requireAccess`
-takes its `open` branch and the identity comes from `.dev.vars`'s `DEV_USER_EMAIL`.
-**Unset it and every request 503s** — deliberately, so nothing ever runs unowned. Once
-`ACCESS_AUD` is set, `DEV_USER_EMAIL` is ignored by an explicit code check, not by
-convention. `.dev.vars` is gitignored; never commit credentials.
-
-If you change anything in `APP_SHELL` (public/sw.js) or want to force users off an old
-cache, bump `VERSION` at the top of `public/sw.js`.
 
 ## Issue workflow
 
@@ -291,33 +195,24 @@ This repo is public: every issue, PR, comment, commit message and committed file
 
 ## Editing checklist
 
-- Touching the form? Update both modes in `index.html` (#tpl-form) and the corresponding
+- Touching the form? Update both modes in `index.html` (`#tpl-form`) and the matching
   `buildFormPayload` / `loadRecordIntoForm` branch in app.js.
-- Adding a trigger? It goes in `schema/triggers.sql`, not `migrations/` (see Tech stack),
-  as a single `create trigger if not exists` statement.
-- Adding a column? Add to (1) `buildFormPayload`, (2) `loadRecordIntoForm`, (3) a **new**
-  file in `migrations/` (never edit an applied one), and (4) the write whitelist in
-  `src/worker/lib/columns.ts` — a column missing from the whitelist is silently dropped.
-  If it is an array or jsonb column, also add it to `src/shared/json-columns.js`.
-  For a 杯測 cup column: `readCupFromForm` + `writeCupToForm` + `CUP_COLS` + migration.
-- Shop-level experience (氛圍 / 設施 / 風格 / 材質 / 服務 / 餐點 / 飲料) lives in
-  `shop_notes` — one row per (shop, user) — **not** in `tasting_records`. Its
-  editor is `initTagSections(container)`, mounted by the shop detail page and by the
-  tasting form's 我的店家筆記 card (`refreshFormShopNote` → `mountFormShopNote`, which
-  expands when the shop has no note yet and collapses when it does; the form only
-  upserts it when `formShopNoteIsDirty()`); payload assembly is `buildShopNotePayload` /
-  `applyShopNoteToEditor`.
-- Adding evaluation fields? 沖煮 / 品鑑 use `adjustmentFields` (bump `ADJUSTMENT_SCHEMA`
-  if a key's meaning changes) for 沖煮 / 品鑑 and every 杯測 cup; `referenceFields` is only for
-  converting old rows. Verify the
-  detail page still renders old records (treat missing keys as 未判斷 / default).
-- Adding an endpoint? It must sit behind `requireAccess` + `withUser`, and any query on
-  an owned table must carry `and user_id = ?`. Add the two-user isolation test.
-- Anything that changes app-shell URLs → bump `public/sw.js` VERSION.
-- After edits: `npm run lint`, `npm run typecheck` and `npm test` (CI runs all three and
-  fails the PR otherwise; the suite covers scoring, flavor wheel, filters, the pickers, and
-  the whole Worker API against a real D1). Visual or flow changes: `npm run test:e2e` too
-  (CI runs it as its own job).
+- Adding a column? Add it to `buildFormPayload`, `loadRecordIntoForm`, a **new** file in
+  `migrations/` (never edit an applied one), and the write whitelist in
+  `src/worker/lib/columns.ts`: a column missing from the whitelist is silently dropped. An
+  array or jsonb column also goes in `src/shared/json-columns.js`. A 杯測 cup column has its
+  own list (`architecture.md`, 杯測場次 form).
+- Shop-level experience (氛圍 / 設施 / 風格 / 材質 / 服務 / 餐點 / 飲料) goes in `shop_notes`,
+  one row per (shop, user), not in `tasting_records` (`architecture.md`, Shop notes).
+- Adding a trigger? `schema/triggers.sql`, not `migrations/` (see Stack and its traps).
+- Adding evaluation fields? 沖煮 / 品鑑 and every 杯測 cup use `adjustmentFields` (bump
+  `ADJUSTMENT_SCHEMA` if a key's meaning changes); `referenceFields` is only for converting
+  old rows. Verify the detail page still renders old records (missing keys = 未判斷).
+- Adding an endpoint? Behind `requireAccess` + `withUser`, `and user_id = ?` on every query
+  of an owned table (a missing one is a silent cross-user leak with no error), and the
+  two-user isolation test in `test/worker/`.
+- After edits: `npm run lint`, `npm run typecheck` and `npm test`; `npm run test:e2e` too
+  for visual or flow changes. CI runs all four and fails the PR otherwise.
 
 ## Things to leave alone unless asked
 
