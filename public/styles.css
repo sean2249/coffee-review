@@ -2483,15 +2483,17 @@ hr { border-color: var(--border); opacity: 0.7; }
 .bp-ticks span:last-child { transform: translateX(-100%); }
 .bp-edit-steps { margin-top: 0.5rem; }
 .bp-step-pour .bp-step-body > .bp-step-main { background: var(--brew-pour-bg); }
+/* 放不下（320px、iOS 放大文字）時換行：本次 g 和 ⚙ 掉到第二行，不撐出卡片。 */
 .bp-step-main {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 6px 4px;
     min-height: 44px;
-    padding: 0 4px;
+    padding: 4px;
     border-radius: var(--radius-md);
 }
-.bp-grow { flex: 1 1 auto; }
+.bp-step-main > .bp-icon-btn { margin-left: auto; }
 .bp-stepper {
     flex: none;
     display: inline-flex;
@@ -2511,7 +2513,7 @@ hr { border-color: var(--border); opacity: 0.7; }
 .bp-stepper > .bp-step-btn:last-child::after { right: -10px; }
 .bp-stepper + .bp-stepper > .bp-step-btn:first-child::after { left: -2px; }
 .bp-stepper:has(+ .bp-stepper) > .bp-step-btn:last-child::after { right: -2px; }
-.bp-step-input { width: 42px; border: 0; padding: 0; text-align: center; font-family: var(--font-mono); font-size: 0.875rem; background: transparent; }
+.bp-step-input { width: 30px; border: 0; padding: 0; text-align: center; font-family: var(--font-mono); font-size: 0.875rem; background: transparent; }
 .bp-step-input[data-field="water_g"] { width: 32px; text-align: right; font-weight: 700; color: var(--brew-pour); }
 .bp-unit { padding: 0 4px 0 2px; font-family: var(--font-mono); font-size: 0.75rem; font-weight: 700; color: var(--brew-pour); }
 .bp-wait-label { font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); white-space: nowrap; }

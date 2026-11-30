@@ -1385,7 +1385,7 @@ function brewStepRowMarkup(rows, i, starts, cums, open, errors) {
             ${isPour ? `<span class="bp-cum" data-cum-index="${i}">${fmtGrams(cums[i])} g</span>` : ''}</div>
         <div class="bp-point-rail ${i === 0 ? 'bp-rail-first' : ''} ${isPour ? 'bp-rail-pour' : 'bp-rail-wait'}">${node}</div>
         <div class="bp-step-body">
-            <div class="bp-step-main">${controls}<span class="bp-grow"></span>
+            <div class="bp-step-main">${controls}
                 <button type="button" class="bp-icon-btn ${isOpen ? 'active' : ''}" data-act="gear" data-index="${i}" aria-label="這一步的設定" aria-expanded="${isOpen}"><i class="bi bi-sliders"></i></button>
             </div>
             ${!isOpen && tags.length ? `<div class="bp-tags">${tags.join('')}</div>` : ''}
