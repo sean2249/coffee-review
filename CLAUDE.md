@@ -115,7 +115,8 @@ PWA-installable. All UI text is Traditional Chinese — keep it that way when ed
   vm context. `worker` runs `test/worker/` inside real workerd with a miniflare D1 (a
   separate directory so the include globs cannot overlap). Playwright (`e2e/`) runs against
   `scripts/e2e-server.mjs`, a local `wrangler dev` on a fresh D1 with a seeded shop, for
-  what only a real browser shows (computed colors, whole flows).
+  what only a real browser shows (computed colors, whole flows). First run:
+  `npx playwright install chromium`.
 - **Deploy**: GitHub Actions (`deploy.yml`) is the only deploy source. The Worker stays
   unconnected from the repo in the Cloudflare dashboard (Workers Builds), which would be a
   second source fighting it.

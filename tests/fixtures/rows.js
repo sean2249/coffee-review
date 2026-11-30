@@ -4,12 +4,15 @@
 //
 // - newCup：現在的表單存的杯。欄位預設照 migrations/0001_init.sql 的
 //   cupping_session_cups；schema_version 是表單送的 2（欄位預設 1 是舊版號，
-//   表單一定會送，見 ADJUSTMENT_SCHEMA.session_cup）。
+//   表單一定會送，見 ADJUSTMENT_SCHEMA.session_cup，tests/session-form 鎖住兩邊一致）。
+//   evaluations 照 buildAdjustmentPayload：8 項都在，沒判斷的 score 是 null，
+//   observation 是 {}。
 // - oldCup：#183 之前的表單存的杯（schema_version 1）。舊表單的
 //   buildEvaluationPayload 每次存檔都寫齊 8 項參考分與所有選項欄位，
 //   沒動過的參考分是滑桿預設 5、單選 ''、多選 []。所以舊杯的 evaluations
 //   一定不是 {}，沒評分的舊杯靠 coe_total null 辨認。
 
+const AROMA_CHIPS = { intensity: '', persistence: '', dryVsWet: '' };
 const REFERENCE_CHIPS = {
     flavor: { intensity: '', complexity: '', development: [] },
     acidity: { intensity: '', types: [], textures: [] },
@@ -31,11 +34,24 @@ export function oldEvaluations(scores = {}) {
     }]));
 }
 
-function oldObservation() {
+// 現在的表單存的 evaluations：8 項調整分，scores 給判斷過的項目，例如 { flavor: 1 }。
+// 描述標籤：香氣用舊 observation.aroma 那組，其他照舊項目（adjustChipSpec）。
+export function newEvaluations(scores = {}) {
+    const keys = ['aroma', 'flavor', 'cleanness', 'acidity', 'sweetness', 'mouthfeel', 'aftertaste', 'balance'];
+    return Object.fromEntries(keys.map(key => [key, {
+        score: scores[key] ?? null,
+        notes: '',
+        ...(key === 'aroma' || key === 'flavor' ? { flavors: [] } : {}),
+        ...structuredClone(key === 'aroma' ? AROMA_CHIPS : REFERENCE_CHIPS[key]),
+    }]));
+}
+
+// 舊表單存的 observation；aroma 蓋掉個別欄位，例如 { dryAroma: '花香' }。
+export function oldObservation(aroma = {}) {
     return {
         aroma: {
-            notes: '', dryAroma: '', wetAroma: '',
-            intensity: '', persistence: '', dryVsWet: '', flavors: [],
+            notes: '', dryAroma: '', wetAroma: '', ...structuredClone(AROMA_CHIPS), flavors: [],
+            ...aroma,
         },
     };
 }
@@ -52,7 +68,7 @@ function baseCup(overrides) {
 }
 
 export function newCup(overrides = {}) {
-    return baseCup({ evaluations: {}, observation: {}, schema_version: 2, ...overrides });
+    return baseCup({ evaluations: newEvaluations(), observation: {}, schema_version: 2, ...overrides });
 }
 
 export function oldCup(overrides = {}) {

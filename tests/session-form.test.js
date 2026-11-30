@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadApp } from './load-app.js';
-import { newCup, oldCup, oldEvaluations } from './fixtures/rows.js';
+import { newCup, oldCup, oldEvaluations, oldObservation } from './fixtures/rows.js';
 
 // 杯測場次表單：① 設定 → ② 評分 → ③ 揭曉，同一組評分元件輪流裝不同的杯。這裡鎖住：
 // - 各階段只顯示該階段要做的事；存檔把 stage 往前推一格
@@ -29,23 +29,22 @@ const FLAVOR_LEMON = [
     'flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬',
 ];
 
+const cupAEvaluations = oldEvaluations({ flavor: 7, acidity: 6.5 });
+Object.assign(cupAEvaluations.flavor, { notes: '檸檬皮', intensity: '濃郁', flavors: FLAVOR_LEMON });
+Object.assign(cupAEvaluations.acidity, { textures: ['活潑', '多汁'] });
 const cupA = oldCup({
     id: 'k1', code: 'A', position: 0,
     bean_name: '耶加', bean_type: 'single', origin: '衣索比亞', process: '日曬',
     roast: '淺焙', defects: '有點澀', defects_tags: ['澀感'], notes: '好喝',
     coe_total: 87, coe_tier_id: 'recommend',
-    evaluations: (ev => ({
-        ...ev,
-        flavor: { ...ev.flavor, notes: '檸檬皮', intensity: '濃郁', flavors: FLAVOR_LEMON },
-        acidity: { ...ev.acidity, textures: ['活潑', '多汁'] },
-    }))(oldEvaluations({ flavor: 7, acidity: 6.5 })),
-    observation: { aroma: { dryAroma: '花香', wetAroma: '柑橘', notes: '' } },
+    evaluations: cupAEvaluations,
+    observation: oldObservation({ dryAroma: '花香', wetAroma: '柑橘' }),
 });
 const cupB = newCup({ id: 'k2', code: 'B', position: 1 });
 // 沒評分的舊杯：舊表單照樣存了 8 項參考分（預設 5），只有 coe_total 是 null。
 const cupOldUnscored = oldCup({
     id: 'k4', code: 'D', position: 3,
-    observation: { aroma: { notes: '舊的香氣筆記' } },
+    observation: oldObservation({ notes: '舊的香氣筆記' }),
 });
 // 有總分、但一項參考分都沒有的舊杯：舊表單存不出來，用來鎖住缺 key 時的保守行為。
 const cupC = oldCup({ id: 'k3', code: 'C', position: 2, coe_total: 84, coe_tier_id: 'like', evaluations: {}, observation: {} });
@@ -352,6 +351,14 @@ describe('① 杯數與編號格子', () => {
 });
 
 describe('8 項調整分（#183）', () => {
+    // tests/fixtures/rows.js 的新杯 / 舊杯版號寫死，這裡鎖住它和 app.js 一致。
+    it('測試資料的版號跟著 ADJUSTMENT_SCHEMA.session_cup', async () => {
+        await mount();
+        const current = win.eval('ADJUSTMENT_SCHEMA.session_cup');
+        expect(newCup().schema_version).toBe(current);
+        expect(oldCup().schema_version).toBeLessThan(current);
+    });
+
     beforeEach(() => mount());
 
     it('新杯：沒判斷完是未評分；8 項判斷完 → 80 + Σ，等級跟著分數', () => {

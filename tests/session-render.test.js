@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { loadApp } from './load-app.js';
-import { newCup, oldCup, oldEvaluations } from './fixtures/rows.js';
+import { newCup, newEvaluations, oldCup, oldEvaluations } from './fixtures/rows.js';
 
 // 杯測場次在列表卡片、店家頁單杯卡與場次詳細頁的呈現。
 let win, doc;
@@ -138,7 +138,7 @@ describe('renderSessionDetail', () => {
             cups: [
                 oldCup({ id: 'k1', code: 'A', coe_total: 84, evaluations: oldEvaluations({ flavor: 7 }) }),
                 newCup({ id: 'k2', code: 'B', position: 1, coe_total: 81,
-                    evaluations: { flavor: { score: 1 }, aroma: { score: 0 } } }),
+                    evaluations: newEvaluations({ flavor: 1, aroma: 0 }) }),
             ],
         }));
         expect(el.textContent).not.toContain('預估總分');

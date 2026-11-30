@@ -36,10 +36,11 @@ Why: the 沖煮 / 品鑑 leave prompt took three review rounds, one per path (#1
 
 ## Shared module state is reset where every view mounts
 
-Module-level objects that several views share (`adjustState`, `state.currentForm`, and
-the like) are reset field by field in the common init that every view runs on mount
-(for `adjustState`, `initAdjustmentWidget`). The view that writes a field relies on
-that init to clear it, so the next view starts clean whichever view came before.
+A module-level object that several views keep using across mounts (for example
+`adjustState`, mounted by every form through `initAdjustmentWidget`) is reset field by
+field in that common init. The view that writes a field relies on the init to clear it,
+so the next view starts clean whichever view came before. Objects a view replaces whole
+on mount (`state.currentForm`) are outside this rule.
 
 Check: for every field of a shared object the diff writes, find the line in the common
 init that resets it, and a test that mounts another view after the writing one and sees
@@ -50,9 +51,8 @@ new 沖煮 form opened with all 8 rows disabled (#183).
 
 ## UI changes match the issue's design source and the author's decisions
 
-A diff that changes what the user sees matches the issue's 「設計來源」 line (the
-Design artifact and artboard) as amended by every later 「作者決定」 comment from the
-repo owner, newest first. The convention is in `docs/agents/issue-tracker.md`.
+A diff that changes what the user sees matches the issue's 「設計來源」 line as amended
+by the owner's 「作者決定」 comments (convention in `docs/agents/issue-tracker.md`).
 
 Check: open the design source and the 「作者決定」 comments; each visible difference
 from them is listed under Deviations in the PR, with the reason.
