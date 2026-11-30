@@ -138,7 +138,9 @@ describe('renderSessionDetail', () => {
             cups: [
                 oldCup({ id: 'k1', code: 'A', coe_total: 84, evaluations: oldEvaluations({ flavor: 7 }) }),
                 newCup({ id: 'k2', code: 'B', position: 1, coe_total: 81,
-                    evaluations: newEvaluations({ flavor: 1, aroma: 0 }) }),
+                    evaluations: newEvaluations({
+                        aroma: 0, flavor: 1, cleanness: 0, acidity: 0, sweetness: 0, mouthfeel: 0, balance: 0,
+                    }) }),
             ],
         }));
         expect(el.textContent).not.toContain('預估總分');

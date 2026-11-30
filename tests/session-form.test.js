@@ -351,15 +351,20 @@ describe('① 杯數與編號格子', () => {
 });
 
 describe('8 項調整分（#183）', () => {
-    // tests/fixtures/rows.js 的新杯 / 舊杯版號寫死，這裡鎖住它和 app.js 一致。
-    it('測試資料的版號跟著 ADJUSTMENT_SCHEMA.session_cup', async () => {
-        await mount();
+    beforeEach(() => mount());
+
+    // tests/fixtures/rows.js 的新杯照抄 app.js 的版號、8 項與描述標籤，這裡鎖住兩邊一致。
+    it('測試資料的新杯跟著 app.js：版號、8 項、描述標籤', () => {
         const current = win.eval('ADJUSTMENT_SCHEMA.session_cup');
         expect(newCup().schema_version).toBe(current);
         expect(oldCup().schema_version).toBeLessThan(current);
+        const expected = win.eval(`Object.fromEntries(adjustmentFields.map(f => [f.key, [
+            'score', 'notes', ...(f.hasFlavorWheel ? ['flavors'] : []), ...Object.keys(adjustChipSpec(f.key) || {}),
+        ].sort()]))`);
+        const actual = Object.fromEntries(Object.entries(newCup().evaluations)
+            .map(([key, entry]) => [key, Object.keys(entry).sort()]));
+        expect(actual).toEqual(JSON.parse(JSON.stringify(expected)));
     });
-
-    beforeEach(() => mount());
 
     it('新杯：沒判斷完是未評分；8 項判斷完 → 80 + Σ，等級跟著分數', () => {
         clickTab(1);

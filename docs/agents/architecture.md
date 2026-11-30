@@ -25,9 +25,6 @@ while `/api/me` is in flight or if it failed; the button is a reload. Bootstrap 
 `initAuth()` before the first `renderRoute()`, otherwise a signed-in user's first paint
 would be the sign-in prompt.
 
-On shop pages a 杯測 session is flattened by `flattenSessionCups` into `session_cup` rows,
-because the bean-source shop lives on each cup.
-
 ## API layer and ownership
 
 `apiFetch` in `public/app.js` is the single network exit: same origin,
@@ -99,6 +96,9 @@ resets missing keys to 未判斷, empty notes, no chips or flavors). Every cup h
 The bulk upsert needs identical key sets. `initAdjustmentWidget` runs once per mount (a
 second call stacks listeners). Every non-submit `<button>` must be `type="button"`, or
 tapping it saves the whole session.
+
+On shop pages a session is flattened by `flattenSessionCups` into `session_cup` rows,
+because the bean-source shop lives on each cup.
 
 A new cup column goes in `readCupFromForm`, `writeCupToForm`, `CUP_COLS` and a migration.
 Tests build cups with `tests/fixtures/rows.js` (`newCup`, `oldCup`), shaped like the rows
@@ -198,8 +198,7 @@ numbers) to `--danger`.
 
 ## Shop notes
 
-Shop-level experience (氛圍 / 設施 / 風格 / 材質 / 服務 / 餐點 / 飲料) lives in `shop_notes`,
-one row per (shop, user), **not** in `tasting_records`. Its editor is
+What goes in `shop_notes` is in `CLAUDE.md`'s Editing checklist. Its editor is
 `initTagSections(container)`, mounted by the shop detail page and by the tasting form's
 我的店家筆記 card (`refreshFormShopNote` → `mountFormShopNote`, which expands when the shop
 has no note yet and collapses when it does; the form only upserts it when

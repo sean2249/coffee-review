@@ -117,9 +117,10 @@ PWA-installable. All UI text is Traditional Chinese — keep it that way when ed
   `scripts/e2e-server.mjs`, a local `wrangler dev` on a fresh D1 with a seeded shop, for
   what only a real browser shows (computed colors, whole flows). First run:
   `npx playwright install chromium`.
-- **Deploy**: GitHub Actions (`deploy.yml`) is the only deploy source. The Worker stays
-  unconnected from the repo in the Cloudflare dashboard (Workers Builds), which would be a
-  second source fighting it.
+- **Deploy**: GitHub Actions (`deploy.yml`) is the only deploy source; it hard-fails when
+  the `ACCESS_*` repo variables are empty. The Worker stays unconnected from the repo in
+  the Cloudflare dashboard (Workers Builds), which would be a second source fighting it.
+  `.claude/settings.json` (the only tracked file in `.claude/`) denies reading secret files.
 - **Local dev**: in a worktree, `npm run dev:worktree` (its own `.dev.vars`, local D1 and
   port). Otherwise copy `.dev.vars.example` to `.dev.vars`, then `npm run db:migrate:local`
   and `npm run dev`. `.dev.vars` is gitignored; never commit credentials.
