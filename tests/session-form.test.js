@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadApp } from './load-app.js';
+import { newCup, oldCup, oldEvaluations, oldObservation } from './fixtures/rows.js';
 
 // 杯測場次表單：① 設定 → ② 評分 → ③ 揭曉，同一組評分元件輪流裝不同的杯。這裡鎖住：
 // - 各階段只顯示該階段要做的事；存檔把 stage 往前推一格
@@ -28,27 +29,25 @@ const FLAVOR_LEMON = [
     'flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬',
 ];
 
-const cupA = {
-    id: 'k1', code: 'A', position: 0, user_id: 'u1', session_id: 's1', created_at: '2026-09-01T00:00:00Z',
-    shop_id: null, bean_name: '耶加', bean_type: 'single', origin: '衣索比亞', process: '日曬',
-    blend_composition: null, roast: '淺焙', defects: '有點澀', defects_tags: ['澀感'], notes: '好喝',
-    coe_total: 87, coe_tier_id: 'recommend', schema_version: 1,
-    evaluations: {
-        flavor: { score: 7, notes: '檸檬皮', intensity: '濃郁', flavors: FLAVOR_LEMON },
-        acidity: { score: 6.5, textures: ['活潑', '多汁'] },
-    },
-    observation: { aroma: { dryAroma: '花香', wetAroma: '柑橘', notes: '' } },
-};
-const cupB = { id: 'k2', code: 'B', position: 1, coe_total: null, coe_tier_id: null, schema_version: 2, evaluations: {}, observation: {} };
-// 以前的表單每次都存 8 項參考分，沒動就是預設 5；沒評分的舊杯長這樣（coe_total null）。
-const DEFAULT_REFERENCE = Object.fromEntries(
-    ['flavor', 'acidity', 'sweetness', 'mouthfeel', 'aftertaste', 'cleanness', 'balance', 'overall']
-        .map(k => [k, { score: 5, notes: '' }]));
-const cupOldUnscored = {
-    id: 'k4', code: 'D', position: 3, coe_total: null, coe_tier_id: null, schema_version: 1,
-    evaluations: DEFAULT_REFERENCE, observation: { aroma: { notes: '舊的香氣筆記' } },
-};
-const cupC = { id: 'k3', code: 'C', position: 2, coe_total: 84, coe_tier_id: 'like', schema_version: 1, evaluations: {}, observation: {} };
+const cupAEvaluations = oldEvaluations({ flavor: 7, acidity: 6.5 });
+Object.assign(cupAEvaluations.flavor, { notes: '檸檬皮', intensity: '濃郁', flavors: FLAVOR_LEMON });
+Object.assign(cupAEvaluations.acidity, { textures: ['活潑', '多汁'] });
+const cupA = oldCup({
+    id: 'k1', code: 'A', position: 0,
+    bean_name: '耶加', bean_type: 'single', origin: '衣索比亞', process: '日曬',
+    roast: '淺焙', defects: '有點澀', defects_tags: ['澀感'], notes: '好喝',
+    coe_total: 87, coe_tier_id: 'recommend',
+    evaluations: cupAEvaluations,
+    observation: oldObservation({ dryAroma: '花香', wetAroma: '柑橘' }),
+});
+const cupB = newCup({ id: 'k2', code: 'B', position: 1 });
+// 沒評分的舊杯：舊表單照樣存了 8 項參考分（預設 5），只有 coe_total 是 null。
+const cupOldUnscored = oldCup({
+    id: 'k4', code: 'D', position: 3,
+    observation: oldObservation({ notes: '舊的香氣筆記' }),
+});
+// 有總分、但一項參考分都沒有的舊杯：舊表單存不出來，用來鎖住缺 key 時的保守行為。
+const cupC = oldCup({ id: 'k3', code: 'C', position: 2, coe_total: 84, coe_tier_id: 'like', evaluations: {}, observation: {} });
 
 let win, doc;
 
@@ -354,6 +353,20 @@ describe('① 杯數與編號格子', () => {
 describe('8 項調整分（#183）', () => {
     beforeEach(() => mount());
 
+    // tests/fixtures/rows.js 的新杯照抄 app.js 的版號、8 項與描述標籤，這裡鎖住兩邊一致。
+    // 只比 key，不比值（score、notes、flavors、單選 '' / 多選 []）：改了選項型別要記得改 rows.js。
+    it('測試資料的新杯跟著 app.js：版號、8 項、描述標籤', () => {
+        const current = win.eval('ADJUSTMENT_SCHEMA.session_cup');
+        expect(newCup().schema_version).toBe(current);
+        expect(oldCup().schema_version).toBeLessThan(current);
+        const expected = win.eval(`Object.fromEntries(adjustmentFields.map(f => [f.key, [
+            'score', 'notes', ...(f.hasFlavorWheel ? ['flavors'] : []), ...Object.keys(adjustChipSpec(f.key) || {}),
+        ].sort()]))`);
+        const actual = Object.fromEntries(Object.entries(newCup().evaluations)
+            .map(([key, entry]) => [key, Object.keys(entry).sort()]));
+        expect(actual).toEqual(JSON.parse(JSON.stringify(expected)));
+    });
+
     it('新杯：沒判斷完是未評分；8 項判斷完 → 80 + Σ，等級跟著分數', () => {
         clickTab(1);
         press('flavor', 'plus');
@@ -425,7 +438,7 @@ describe('8 項調整分（#183）', () => {
     // review #183 round 2–3：沒有總分但動過參考分 → 照換算顯示、唯讀、仍未評分、不進排名；
     // 只動了「整體」（不在 8 項裡）→ 當作沒評過。
     it('沒有總分、但動過參考分的舊杯：照換算顯示，仍未評分、原樣寫回、不進排名', async () => {
-        const touched = { ...cupOldUnscored, evaluations: { ...DEFAULT_REFERENCE, flavor: { score: 7, notes: '' } } };
+        const touched = { ...cupOldUnscored, evaluations: oldEvaluations({ flavor: 7 }) };
         await mount([cupA, touched], { recordId: 's1' });
         clickTab(1);
         expect(adjValue('flavor')).toBe('2.0');
@@ -439,7 +452,7 @@ describe('8 項調整分（#183）', () => {
         expect(cup.evaluations).toEqual(touched.evaluations);
         expect(win.rankCups(form().cups).map(r => r.rank)).toEqual([1, null]);
 
-        const onlyOverall = { ...cupOldUnscored, evaluations: { ...DEFAULT_REFERENCE, overall: { score: 7, notes: '' } } };
+        const onlyOverall = { ...cupOldUnscored, evaluations: oldEvaluations({ overall: 7 }) };
         await mount([cupA, onlyOverall], { recordId: 's1' });
         clickTab(1);
         expect(KEYS.map(adjValue)).toEqual(Array(8).fill('—'));

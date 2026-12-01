@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { loadApp } from './load-app.js';
+import { newCup, newEvaluations, oldCup, oldEvaluations } from './fixtures/rows.js';
 
 // 杯測場次在列表卡片、店家頁單杯卡與場次詳細頁的呈現。
 let win, doc;
@@ -135,9 +136,12 @@ describe('renderSessionDetail', () => {
         const el = toDom(win.renderSessionDetail({
             ...session,
             cups: [
-                { id: 'k1', code: 'A', schema_version: 1, coe_total: 84, evaluations: { flavor: { score: 7 } } },
-                { id: 'k2', code: 'B', schema_version: 2, coe_total: 81,
-                  evaluations: { flavor: { score: 1 }, aroma: { score: 0 } } },
+                oldCup({ id: 'k1', code: 'A', coe_total: 84, evaluations: oldEvaluations({ flavor: 7 }) }),
+                // 尾韻還沒判斷 → 未評分（現在的表單存不出「有總分但沒評完」的杯）
+                newCup({ id: 'k2', code: 'B', position: 1,
+                    evaluations: newEvaluations({
+                        aroma: 0, flavor: 1, cleanness: 0, acidity: 0, sweetness: 0, mouthfeel: 0, balance: 0,
+                    }) }),
             ],
         }));
         expect(el.textContent).not.toContain('預估總分');
@@ -150,17 +154,12 @@ describe('renderSessionDetail', () => {
         expect(valueOf(cups[0], '風味')).toBe('2.0'); // 舊 7 → +2
         expect(valueOf(cups[1], '風味')).toBe('1.0');
         expect(valueOf(cups[1], '尾韻')).toBe('—');
+        expect(cups[1].querySelector('.session-cup-head').textContent).toContain('未評分');
     });
 
     // review #183：沒評分的舊杯存著 8 個預設 5（以前的表單每次都存），詳情頁不能顯示成 8 個 0.0。
     it('沒評分的舊杯：8 項都是「—」', () => {
-        const defaults = Object.fromEntries(
-            ['flavor', 'acidity', 'sweetness', 'mouthfeel', 'aftertaste', 'cleanness', 'balance', 'overall']
-                .map(k => [k, { score: 5, notes: '' }]));
-        const el = toDom(win.renderSessionDetail({
-            ...session,
-            cups: [{ id: 'k1', code: 'A', schema_version: 1, coe_total: null, evaluations: defaults }],
-        }));
+        const el = toDom(win.renderSessionDetail({ ...session, cups: [oldCup()] }));
         const values = [...el.querySelectorAll('.session-cup .detail-adjust-value')].map(v => v.textContent);
         expect(values).toEqual(Array(8).fill('—'));
     });
@@ -169,8 +168,7 @@ describe('renderSessionDetail', () => {
     it('沒有總分、但動過參考分的舊杯：照換算顯示，標題仍是未評分', () => {
         const el = toDom(win.renderSessionDetail({
             ...session,
-            cups: [{ id: 'k1', code: 'A', schema_version: 1, coe_total: null,
-                evaluations: { flavor: { score: 7 }, acidity: { score: 5 } } }],
+            cups: [oldCup({ evaluations: oldEvaluations({ flavor: 7 }) })],
         }));
         const row = label => [...el.querySelectorAll('.session-cup .detail-adjust-row')]
             .find(r => r.querySelector('.detail-adjust-label').textContent === label)

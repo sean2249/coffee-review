@@ -3,6 +3,46 @@
 Area-by-area detail for `public/app.js` and the Worker. `CLAUDE.md` points here; read the
 section for the area you are about to change.
 
+## Routes and the access gate
+
+**Hash router** (`renderRoute` in `app.js`). Routes:
+
+| Route | View |
+|---|---|
+| `#/records` (default) | List with type + shop filters |
+| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable |
+| `#/cupping/<id>` / `#/tasting/<id>` | Read-only detail (no edit/delete UI) |
+| `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
+| `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
+| `#/me` | Google sign-in / sign-out |
+| `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
+| `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
+
+Every data route is gated by `renderAccessGate(root)`: it renders the sign-in prompt when
+`state.user` is null and returns `true`, so the caller bails before issuing any query.
+Access already blocks unauthenticated traffic at the edge, so that branch only happens
+while `/api/me` is in flight or if it failed; the button is a reload. Bootstrap `await`s
+`initAuth()` before the first `renderRoute()`, otherwise a signed-in user's first paint
+would be the sign-in prompt.
+
+## API layer and ownership
+
+`apiFetch` in `public/app.js` is the single network exit: same origin,
+`credentials: 'same-origin'` to carry Access's `CF_Authorization` cookie. When Access's
+session expires, `/api/*` returns the login page as HTML; `apiFetch` detects that and calls
+`location.reload()` so the browser walks through Access again (this replaces token
+refresh). Errors carry `code`, which the Worker maps back from D1 constraint failures to the
+Postgres SQLSTATEs `23505` / `23503` that two `catch` blocks in app.js branch on. The `api`
+object is a thin wrapper over `apiFetch`; every fetch-by-id endpoint returns `200 null` for
+a missing row (matching the old `.maybeSingle()`), so app.js never handles status codes.
+
+**Ownership is server-side.** There is no RLS. `requireAccess` verifies the Access JWT,
+`withUser` resolves its email to `users.id`, and every owned-table query carries
+`and user_id = ?`. `user_id` / `created_by` are stamped by the Worker and the client
+literally cannot send them: `src/worker/lib/columns.ts` is a per-table write whitelist.
+`test/worker/` has a "can't see another user's data" case for every owned table; keep it
+that way.
+
 ## 沖煮 / 品鑑 form and scoring
 
 **沖煮 / 品鑑 share one form template** (`#tpl-form` in index.html). The mode toggle
@@ -56,6 +96,13 @@ resets missing keys to 未判斷, empty notes, no chips or flavors). Every cup h
 The bulk upsert needs identical key sets. `initAdjustmentWidget` runs once per mount (a
 second call stacks listeners). Every non-submit `<button>` must be `type="button"`, or
 tapping it saves the whole session.
+
+On shop pages a session is flattened by `flattenSessionCups` into `session_cup` rows,
+because the bean-source shop lives on each cup.
+
+A new cup column goes in `readCupFromForm`, `writeCupToForm`, `CUP_COLS` and a migration.
+Tests build cups with `tests/fixtures/rows.js` (`newCup`, `oldCup`), shaped like the rows
+the API returns, so old-cup rules are tested against what the old form really saved.
 
 **Old cups are read-only** (#183, author 2026-11-28). A saved cup with a numeric
 `schema_version` below `ADJUSTMENT_SCHEMA.session_cup` is `adjustState.legacyCup`, scored
@@ -148,6 +195,14 @@ The rendered colors are checked end to end: `e2e/tiers.spec.js` and `e2e/session
 palette written in #173.
 `tests/single-source.test.js` ties Bootstrap's danger variables (and `--bs-danger-rgb`'s
 numbers) to `--danger`.
+
+## Shop notes
+
+The `shop_notes` editor is `initTagSections(container)`, mounted by the shop detail page
+and by the tasting form's 我的店家筆記 card (`refreshFormShopNote` → `mountFormShopNote`, which
+expands when the shop has no note yet and collapses when it does; the form only upserts it
+when `formShopNoteIsDirty()`). Payload assembly is `buildShopNotePayload` /
+`applyShopNoteToEditor`.
 
 ## Flavor wheel
 
