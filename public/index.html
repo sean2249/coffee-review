@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>咖啡記錄 (CoE)</title>
+    <title>咖啡記錄</title>
 
     <link rel="manifest" href="manifest.json" crossorigin="use-credentials">
     <meta name="theme-color" content="#0e4d4d">
@@ -272,38 +272,48 @@
                 </div>
             </div>
 
-            <!-- CoE total (shared) -->
-            <div class="card coe-card">
-                <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-award-fill"></i>CoE 總分</h3>
-                    <div id="medalRow" class="medal-row" role="group" aria-label="徽章等級"></div>
-                    <div id="scoreChipRow" class="score-chip-row" role="group" aria-label="分數選擇"></div>
-                    <div class="coe-total-block">
-                        <span class="coe-total-display" id="coeTotalDisplay">82.0</span>
-                        <span class="coe-total-of">/ 100</span>
-                        <span class="coe-total-tier-badge" id="coeTotalTierBadge">[ 銅獎 ]</span>
-                        <span class="coe-total-desc" id="coeTotalDesc">合格精品，日常品飲的選擇</span>
+            <!-- 評分（#169）：8 項調整分，分數 = 80 + Σ。手機上分數列黏在列表上方；
+                 電腦版左邊 8 項、右邊分數面板（含儲存鈕）。 -->
+            <div class="adjust-layout">
+                <aside class="score-panel">
+                    <div class="score-bar" id="scoreBar" role="status" aria-live="polite"></div>
+                    <button type="submit" class="btn btn-info score-panel-save">
+                        <i class="bi bi-cloud-arrow-up me-1"></i>儲存
+                    </button>
+                </aside>
+                <div class="card adjust-card">
+                    <div class="card-body">
+                        <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                        <div class="adjust-list" id="adjustList"></div>
+                        <p class="adjust-credit">計分方式參考 CFGC:2026.01（台灣咖啡研究室，CC BY-SA 4.0）</p>
                     </div>
                 </div>
             </div>
 
-            <!-- Sensory accordion (shared) -->
             <div class="card">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>感官評估</h3>
-                    <div class="evaluation-estimated-total">
-                        <span class="evaluation-estimated-label">預估總分</span>
-                        <span class="evaluation-estimated-value" id="evalEstimatedValue">76.0</span>
-                        <span class="evaluation-estimated-of">/ 100</span>
-                        <span class="evaluation-estimated-tier" id="evalEstimatedTier"></span>
-                        <span class="evaluation-estimated-hint">參考用，依下方 8 項分數估算（36 + 加總）</span>
+                    <h3 class="card-title"><i class="bi bi-pencil"></i>備註</h3>
+                    <div class="notes-slot" data-notes-slot="f-notes">
+                        <button type="button" class="notes-toggle" data-notes-target="f-notes"
+                                aria-controls="f-notes-body" aria-expanded="false">
+                            <i class="bi bi-plus-circle"></i> 加上最終備註
+                        </button>
+                        <div id="f-notes-body" class="notes-body" hidden>
+                            <label for="f-notes" class="form-label">最終備註</label>
+                            <textarea id="f-notes" class="form-control" rows="3"
+                                      placeholder="請輸入額外的備註..."></textarea>
+                        </div>
                     </div>
-                    <div class="accordion accordion-flush" id="evaluationAccordion"></div>
                 </div>
             </div>
 
+            <!-- 部署過渡（#179）：v29 service worker 在新版上線後的第一次載入仍會給舊 app.js，
+                 它會往這裡塞負面風味並讀 #f-defects。留一版，之後拿掉。放在備註卡後面，
+                 舊程式讀到的 #f-notes 才是上面看得到的那個。 -->
+            <div id="negativeFlavorSection" hidden></div>
+
             <!-- Action buttons -->
-            <div class="action-bar">
+            <div class="action-bar record-action-bar">
                 <button type="button" class="btn btn-outline-danger" id="f-delete" hidden>
                     <i class="bi bi-trash me-1"></i>刪除
                 </button>
@@ -317,7 +327,7 @@
     <!-- ─── Form template — 杯測場次（三階段：① 設定 → ② 評分 → ③ 揭曉，只往前走） ───
          data-session-stage 列出該區塊出現在哪些階段（setSessionStage 切 hidden）。
          同一時間只放一杯的評分元件（#cup-editor）；③ 會把它整個搬到點開的那張杯卡下面。
-         CoE 卡與感官評估卡沿用 #tpl-form 的 id（同時只會掛一張表單）；
+         分數卡與感官評估卡的 id（#evaluationAccordion、#medalRow…）只有這張表單在用；
          除了 #f-save 以外的 button 一律 type="button"，否則點了就會送出整場。 -->
     <template id="tpl-session-form">
         <form class="record-form session-form" novalidate>
@@ -332,7 +342,7 @@
                 <div class="cup-tabbar" id="cup-tabbar" role="group" aria-label="杯"
                      data-session-stage="scoring"></div>
                 <div class="session-autosave-status" id="session-autosave-status" role="status"
-                     data-session-stage="scoring">切到別杯時會自動暫存</div>
+                     data-session-stage="scoring"></div>
             </div>
 
             <div class="card session-info-card" data-session-stage="setup reveal">
@@ -474,35 +484,29 @@
                             <span id="cup-score-summary"></span>
                         </button>
                         <div id="cup-score-body">
-                            <!-- CoE total（這一杯）：沒點過分數 = 未評分 -->
-                            <div class="card coe-card">
-                                <div class="card-body">
-                                    <h3 class="card-title"><i class="bi bi-award-fill"></i>CoE 總分</h3>
-                                    <div id="medalRow" class="medal-row" role="group" aria-label="徽章等級"></div>
-                                    <div id="scoreChipRow" class="score-chip-row" role="group" aria-label="分數選擇"></div>
-                                    <div class="coe-total-block">
-                                        <span class="coe-total-display" id="coeTotalDisplay">—</span>
-                                        <span class="coe-total-of">/ 100</span>
-                                        <span class="coe-total-tier-badge" id="coeTotalTierBadge">[ 未評分 ]</span>
-                                        <span class="coe-total-desc" id="coeTotalDesc"></span>
-                                        <button type="button" class="btn btn-link btn-sm coe-clear-btn" id="f-coe-clear" hidden>
-                                            <i class="bi bi-x-circle me-1"></i>清除分數
-                                        </button>
+                            <!-- 8 項調整分（#183，和沖煮 / 品鑑同一套）：8 項沒判斷完 = 這一杯未評分。
+                                 舊杯（改版前評的）評分唯讀，按「重新評分」才改用新制。 -->
+                            <div class="adjust-layout">
+                                <aside class="score-panel">
+                                    <div class="score-bar" id="scoreBar" role="status" aria-live="polite"></div>
+                                </aside>
+                                <div class="card adjust-card">
+                                    <div class="card-body">
+                                        <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                                        <div class="adjust-legacy" id="adjustLegacy" hidden>
+                                            <span id="adjustLegacyText"></span>
+                                            <button type="button" class="btn btn-outline-secondary btn-sm" id="f-adjust-reset">重新評分</button>
+                                        </div>
+                                        <div class="adjust-list" id="adjustList"></div>
+                                        <p class="adjust-credit">計分方式參考 CFGC:2026.01（台灣咖啡研究室，CC BY-SA 4.0）</p>
                                     </div>
                                 </div>
                             </div>
 
                             <div class="card">
                                 <div class="card-body">
-                                    <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>感官評估</h3>
-                                    <div class="evaluation-estimated-total">
-                                        <span class="evaluation-estimated-label">預估總分</span>
-                                        <span class="evaluation-estimated-value" id="evalEstimatedValue">76.0</span>
-                                        <span class="evaluation-estimated-of">/ 100</span>
-                                        <span class="evaluation-estimated-tier" id="evalEstimatedTier"></span>
-                                        <span class="evaluation-estimated-hint">參考用，依下方 8 項分數估算（36 + 加總）</span>
-                                    </div>
-                                    <div class="accordion accordion-flush" id="evaluationAccordion"></div>
+                                    <h3 class="card-title"><i class="bi bi-exclamation-diamond"></i>瑕疵與備註</h3>
+                                    <div id="cupDefectsSection"></div>
                                 </div>
                             </div>
                         </div>
@@ -523,7 +527,35 @@
             integrity="sha384-geWF76RCwLtnZ8qwWowPQNguL3RmwHVBC9FhGdlKrxdiJJigb/j/68SIy3Te4Bkz" crossorigin="anonymous"></script>
     <script src="app.js"></script>
     <script>
-        if ('serviceWorker' in navigator) {
+        // 本機開發（localhost）不用 service worker：快取會讓預覽拿到舊的 app.js。
+        // 之前註冊過的就拆掉、清掉它的快取並重載一次。要測 PWA 行為在網址加 ?sw=1：
+        // 記在這個分頁的 sessionStorage（複製分頁也會帶著；一般「在新分頁開啟」不會），
+        // 換頁、網址被改寫也還在；?sw=0 取消。
+        const swWanted = (() => {
+            const flag = new URLSearchParams(location.search).get('sw');
+            try {
+                if (flag === '1') sessionStorage.setItem('coffee-review:sw', '1');
+                if (flag === '0') sessionStorage.removeItem('coffee-review:sw');
+                return sessionStorage.getItem('coffee-review:sw') === '1';
+            } catch {
+                return flag === '1';
+            }
+        })();
+        const skipSw = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && !swWanted;
+        if ('serviceWorker' in navigator && skipSw) {
+            (async () => {
+                try {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    await Promise.all(regs.map(r => r.unregister()));
+                    const keys = await caches.keys();
+                    await Promise.all(keys.filter(k => k.startsWith('coffee-review-')).map(k => caches.delete(k)));
+                } catch (err) {
+                    // 拆不乾淨也照樣往下：還被舊的 service worker 接管就重載一次。
+                    console.warn('Service worker cleanup failed:', err);
+                }
+                if (navigator.serviceWorker.controller) location.reload();
+            })();
+        } else if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('sw.js').catch(err => {
                     console.warn('Service worker registration failed:', err);

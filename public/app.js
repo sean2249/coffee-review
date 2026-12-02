@@ -15,56 +15,50 @@
    ========================================================================== */
 
 // ─── Tier definitions ────────────────────────────────────────────────────────
+// 寶物稀有度（#173）：80 = D 普通（8 項調整分全 0），每 3 分一級；F 以下、SS 以上沒有邊界。
+// medal = 徽章中心的字母，badgeName = 中文名。顏色不在這裡：見 styles.css 的 tier palette。
 const totalScoreTiers = [
-    { id: 'trash',      medal: '劣', label: '≤76',   min: 74, max: 76.5,
-      badgeName: '瑕疵',   name: '風味平淡',
-      description: '平淡無亮點，或帶明顯瑕疵',
-      cssClass: 't-trash',      color: '#6c757d' },
+    { id: 'f',  medal: 'F',  badgeName: '破損', label: '< 80',  min: 74, description: '有明顯缺點' },
+    { id: 'd',  medal: 'D',  badgeName: '普通', label: '80-82', min: 80, description: '可接受的日常一杯' },
+    { id: 'c',  medal: 'C',  badgeName: '優良', label: '83-85', min: 83, description: '比日常好一點' },
+    { id: 'b',  medal: 'B',  badgeName: '稀有', label: '86-88', min: 86, description: '值得記住' },
+    { id: 'a',  medal: 'A',  badgeName: '史詩', label: '89-91', min: 89, description: '會想再喝' },
+    { id: 's',  medal: 'S',  badgeName: '傳說', label: '92-94', min: 92, description: '專程也要喝' },
+    { id: 'ss', medal: 'SS', badgeName: '神話', label: '≥ 95',  min: 95, description: '念念不忘' },
+].map(t => ({ ...t, name: `${t.medal} ${t.badgeName}`, cssClass: `t-${t.id}` }));
 
-    { id: 'commercial', medal: '凡', label: '77-79', min: 77, max: 79.5,
-      badgeName: '普羅',   name: '商業風味',
-      description: '普羅大眾的日常選擇，缺乏精品層次',
-      cssClass: 't-commercial', color: '#6e5640' },
-
-    { id: 'common',     medal: '銅', label: '80-82', min: 80, max: 82.5,
-      badgeName: '銅牌',   name: '卓越銅獎',
-      description: '合格的精品咖啡，適合日常品飲',
-      cssClass: 't-common',     color: '#b86826' },
-
-    { id: 'like',       medal: '銀', label: '83-85', min: 83, max: 85.5,
-      badgeName: '銀牌',   name: '優秀銀獎',
-      description: '平衡乾淨、值得反覆品飲的精品',
-      cssClass: 't-like',       color: '#9e9e9e' },
-
-    { id: 'recommend',  medal: '金', label: '86-88', min: 86, max: 88.5,
-      badgeName: '金牌',   name: '傑出金獎',
-      description: '風味飽滿、層次豐富的傑作',
-      cssClass: 't-recommend',  color: '#d4a017' },
-
-    { id: 'amazing',    medal: '鉑', label: '89-91', min: 89, max: 91.5,
-      badgeName: '鉑金',   name: '大師鉑金',
-      description: '結構完整、令人驚艷的大師之作',
-      cssClass: 't-amazing',    color: '#6c83a3' },
-
-    { id: 'godly',      medal: '神', label: '≥92',   min: 92, max: 96,
-      badgeName: '典藏',   name: '稀世絕品',
-      description: '可遇不可求的競標級稀世絕品',
-      cssClass: 't-godly',      color: '#5a2ea0' },
-];
-
+// 低於最低級歸最低級、高於最高級歸最高級；兩級之間的空隙（如 79.6，只有舊資料可能出現）
+// 歸到下面那一級。不是數字 → null。
 function tierFromScore(score) {
-    return totalScoreTiers.find(t => score >= t.min && score <= t.max)
-        || totalScoreTiers[2];
+    if (!Number.isFinite(score)) return null;
+    return [...totalScoreTiers].reverse().find(t => score >= t.min) || totalScoreTiers[0];
 }
-function tierById(id) {
-    return totalScoreTiers.find(t => t.id === id) || totalScoreTiers[2];
+
+// 一筆紀錄或一杯的等級：一律依 coe_total 歸級。舊資料存的 coe_tier_id 是改版前的等級
+// （例：84 存成銀牌 'like'），不拿來顯示。
+function scoreTier(r) {
+    return typeof r?.coe_total === 'number' ? tierFromScore(r.coe_total) : null;
 }
-function scoresInTier(tier) {
-    const list = [];
-    for (let s = tier.min; s <= tier.max + 1e-9; s += 0.5) {
-        list.push(Math.round(s * 10) / 10);
-    }
-    return list;
+
+// 8 項調整分的顏色也用等級（#173）：−1 F、0 D、0.5 C、1 B、1.5 A、2 S、+2.5 起 SS。
+function adjustmentTier(value) {
+    if (typeof value !== 'number') return null;
+    const index = value < 0 ? 0 : Math.min(6, 1 + Math.round(value * 2));
+    return totalScoreTiers[index];
+}
+
+// 等級的顏色只在 styles.css（.t-* → --tier-bg / --tier-fg，見 tier palette）。這裡只給 class，
+// 不帶色碼：顯示等級的地方一律用 tierBadgeHtml，或在元素上掛 tier.cssClass。
+// tier 一定要是 totalScoreTiers 裡的一項（tierFromScore / scoreTier 的結果）；cssClass 也照樣 escape。
+// tier 為 null = 未評分：灰色膠囊。預設內容是字母＋中文（「C 優良」）；text 換成別的字。
+// tint：淡底＋色字（詳情頁標籤）。
+function tierBadgeHtml(tier, text = null, { tint = false } = {}) {
+    if (!tier) return `<span class="tier-badge">${escapeHtml(text ?? '未評分')}</span>`;
+    const cls = ['tier-badge', tier.cssClass, tint && 'is-tint']
+        .filter(Boolean).map(escapeHtml).join(' ');
+    const body = text != null ? escapeHtml(text)
+        : `<span class="tier-badge-letter">${escapeHtml(tier.medal)}</span>${escapeHtml(tier.badgeName)}`;
+    return `<span class="${cls}">${body}</span>`;
 }
 
 // ─── Evaluation field definitions ────────────────────────────────────────────
@@ -152,19 +146,97 @@ const defectsOptions = [
     '霉味', '土味', '化學味', '澀感', '雜味', '金屬味', '發酵過度',
 ];
 
+// 舊制的 8 項參考分（4–8）的 key，只用來判斷舊紀錄 / 舊杯評過沒有。
 const referenceFields = [
-    { key: 'flavor',     label: '風味 Flavor',      icon: 'bi-droplet-half',     hasFlavorWheel: true },
-    { key: 'acidity',    label: '酸質 Acidity',     icon: 'bi-lightning-charge' },
-    { key: 'sweetness',  label: '甜度 Sweetness',   icon: 'bi-heart' },
-    { key: 'mouthfeel',  label: '口感 Mouthfeel',   icon: 'bi-circle-half' },
-    { key: 'aftertaste', label: '尾韻 Aftertaste',  icon: 'bi-soundwave' },
-    { key: 'cleanness',  label: '乾淨度 Clean Cup', icon: 'bi-stars' },
-    { key: 'balance',    label: '平衡 Balance',     icon: 'bi-arrow-left-right' },
-    { key: 'overall',    label: '整體 Overall',     icon: 'bi-trophy' },
+    'flavor', 'acidity', 'sweetness', 'mouthfeel', 'aftertaste', 'cleanness', 'balance', 'overall',
+].map(key => ({ key }));
+
+// ─── 調整分（沖煮 / 品鑑的評分，#169）──────────────────────────────────────────
+// 計分參考 CFGC:2026.01（台灣咖啡研究室，CC BY-SA 4.0）。每項從「未判斷」(null) 出發，
+// 可選 −1、0、0.5、1 …（0 以上每格 0.5、沒有上限，沒有 −0.5）。分數 = 80 + Σ，
+// 8 項都判斷完才有。key 沿用舊參考分的 key（acidity → 酸 / 鹹、sweetness → 甜 / 苦、
+// cleanness → 清晰度），新舊紀錄靠 schema_version 區分（ADJUSTMENT_SCHEMA 以上是新制）。
+// 杯測每一杯也用這套（#183）。referenceFields 只剩換算舊紀錄 / 舊杯時用。
+// 順序照喝的感受：先聞 → 入口 → 口腔 → 吞下後 → 整體。
+const adjustmentFields = [
+    { key: 'aroma',      label: '香氣',       hasFlavorWheel: true },
+    { key: 'flavor',     label: '風味',       hasFlavorWheel: true },
+    { key: 'cleanness',  label: '清晰度' },
+    { key: 'acidity',    label: '酸 / 鹹' },
+    { key: 'sweetness',  label: '甜 / 苦' },
+    { key: 'mouthfeel',  label: '口感' },
+    { key: 'aftertaste', label: '尾韻' },
+    { key: 'balance',    label: '平衡 / 和諧' },
 ];
-const observationFields = [
-    { key: 'aroma', label: '香氣 Aroma', icon: 'bi-wind', hasFlavorWheel: true },
-];
+const ADJUSTMENT_BASE = 80;
+const ADJUSTMENT_SCHEMA = { cupping: 4, tasting: 6, session_cup: 2 };
+
+// action：'plus' | 'minus' | 'zero'（點數值本身 = 普通 0）。
+function stepAdjustment(value, action) {
+    if (action === 'zero') return 0;
+    if (value == null) return action === 'plus' ? 0.5 : -1;
+    if (action === 'plus') return value === -1 ? 0 : value + 0.5;
+    return value <= 0 ? -1 : value - 0.5;
+}
+
+function formatAdjustment(value) {
+    if (typeof value !== 'number') return '—';
+    return value < 0 ? `−${Math.abs(value).toFixed(1)}` : value.toFixed(1);
+}
+
+// values：{ key: number|null }。任何一項未判斷 → null（未評分）。
+function scoreFromAdjustments(values) {
+    let sum = 0;
+    for (const f of adjustmentFields) {
+        const v = values?.[f.key];
+        if (typeof v !== 'number') return null;
+        sum += v;
+    }
+    return ADJUSTMENT_BASE + sum;
+}
+
+// 舊參考分（4–8，普通 5）→ 調整分：減 5，得到 −0.5（含以下）的歸到 −1。
+function legacyAdjustment(score) {
+    const v = score - 5;
+    return v < 0 ? -1 : v;
+}
+
+function isAdjustmentRecord(mode, r) {
+    return (r?.schema_version ?? 0) >= (ADJUSTMENT_SCHEMA[mode] ?? Infinity);
+}
+
+// 一筆沖煮 / 品鑑紀錄 8 項的調整分（顯示用；舊紀錄在這裡換算，資料庫不改寫）。
+// 舊紀錄的香氣沒有分數 → 0；「整體」不在 adjustmentFields 裡，自然不出現。
+// 舊紀錄一項參考分都沒有 = 從沒評過 → 8 項都是未判斷；只缺幾項 → 缺的當舊預設 5（= 0）。
+// 舊杯：以前的表單每次都存 8 項參考分（沒動就是預設 5）。沒有總分、參考分又全是預設 5 = 沒評過；
+// 沒有總分但動過參考分的照樣換算顯示（分數仍是未評分）。
+function recordAdjustments(mode, r) {
+    const legacy = !isAdjustmentRecord(mode, r);
+    const scoreOf = key => r?.evaluations?.[key]?.score;
+    // 「整體」不在 8 項裡，只動它不算評過（否則會顯示 8 個 0.0）。
+    const untouchedCup = mode === 'session_cup' && typeof r?.coe_total !== 'number'
+        && referenceFields.every(f => f.key === 'overall' || [undefined, null, 5].includes(scoreOf(f.key)));
+    const legacyRated = legacy && !untouchedCup
+        && referenceFields.some(f => typeof scoreOf(f.key) === 'number');
+    const out = {};
+    for (const f of adjustmentFields) {
+        const score = scoreOf(f.key);
+        if (!legacy) out[f.key] = typeof score === 'number' ? score : null;
+        else if (!legacyRated) out[f.key] = null;
+        else out[f.key] = f.key === 'aroma' ? 0 : legacyAdjustment(typeof score === 'number' ? score : 5);
+    }
+    return out;
+}
+
+// 分數列的進度環：在本級裡往下一級走了多少（0–1）、還差幾分。最高級沒有下一級 → 滿環。
+function tierProgress(score) {
+    const tier = tierFromScore(score);
+    const idx = totalScoreTiers.indexOf(tier);
+    const next = totalScoreTiers[idx + 1] || null;
+    if (!next) return { tier, next: null, fraction: 1, toNext: 0 };
+    const fraction = Math.min(1, Math.max(0, (score - tier.min) / (next.min - tier.min)));
+    return { tier, next, fraction, toNext: next.min - score };
+}
 
 // ─── Flavor wheel data ───────────────────────────────────────────────────────
 const flavors = [
@@ -253,7 +325,6 @@ const ITEM_GROUPS = [
 // 扁平清單供 datalist 自動補全使用。
 const COMMON_ITEMS = ITEM_GROUPS.flatMap(g => g.items);
 
-const coeState = { coeTotal: 82, selectedTierId: 'common' };
 const wheelState = new Map();
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -302,6 +373,21 @@ function showToast(msg, ms = 2000, isError = false) {
 
 function showErrorToast(msg) {
     showToast(msg, 4000, true);
+}
+
+// 失敗只告訴使用者「哪個動作失敗、怎麼辦」；err.message 是程式或 Worker 的內部
+// 訊息（例：null is not an object…、UNIQUE constraint failed），一律不上畫面，只進 console。
+// 只有 app.js 自己寫給使用者看的 err.userMessage 會原樣顯示。429 目前只有 /api/places/* 的
+// 每人限流會回，所以換成「稍候再試」；之後別的路徑也限流時要重看這句。
+function failureText(action, err) {
+    if (err?.userMessage) return `${action}失敗：${err.userMessage}`;
+    if (err?.status === 429) return `${action}太頻繁，請稍候再試`;
+    return `${action}失敗，請再試一次`;
+}
+
+function showFailureToast(action, err) {
+    console.error(err);
+    showErrorToast(failureText(action, err));
 }
 
 // 對話框開著時把背景設成 inert：Tab、點擊、螢幕閱讀器都進不去。#toastMsg 不設，
@@ -743,7 +829,7 @@ function statsMarkup(stats) {
                 <span class="stats-num">${stats.sessions} <small>場 · ${stats.sessionCups} 杯</small></span>
             </div>
             <div class="stats-row">
-                <span class="stats-label"><i class="bi bi-award"></i>我的平均 CoE 總分</span>
+                <span class="stats-label"><i class="bi bi-award"></i>我的平均分數</span>
                 <span class="stats-num">${avg}</span>
             </div>
         </div>
@@ -802,7 +888,7 @@ function statsTrendMarkup(months) {
     const labels = months.map((m, i) =>
         `<text class="stats-trend-axis" x="${x(i)}" y="${H - 6}" text-anchor="middle">${m.label}</text>`).join('');
     return `<p class="stats-note">最近 12 個月</p>
-        <svg class="stats-trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="最近 12 個月每月平均 CoE 總分">
+        <svg class="stats-trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="最近 12 個月每月平均分數">
             ${grid}<path class="stats-trend-line" d="${path.trim()}"></path>${dots}${labels}
         </svg>
         <p class="stats-note stats-trend-foot">空白的月份 = 那個月沒有評分記錄</p>`;
@@ -940,7 +1026,7 @@ async function viewStats(root) {
         console.error(e);
         if (location.hash !== route) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}
+            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
             <div><button type="button" class="btn btn-outline-secondary mt-3" id="stats-retry">
                 重新載入
             </button></div>
@@ -1223,7 +1309,7 @@ function brewBackHeader(href, title, right = '') {
 function brewLoadError(root, e) {
     console.error(e);
     root.innerHTML = `<div class="empty-state error">
-        <i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}
+        <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         <div><button type="button" class="btn btn-outline-secondary mt-3" id="bp-retry">重新載入</button></div>
     </div>`;
     document.getElementById('bp-retry').addEventListener('click', () => renderRoute());
@@ -1390,12 +1476,12 @@ function brewStepRowMarkup(rows, i, starts, cums, open, errors) {
             ${isPour ? `<span class="bp-cum" data-cum-index="${i}">${fmtGrams(cums[i])} g</span>` : ''}</div>
         <div class="bp-point-rail ${i === 0 ? 'bp-rail-first' : ''} ${isPour ? 'bp-rail-pour' : 'bp-rail-wait'}">${node}</div>
         <div class="bp-step-body">
-            <div class="bp-step-main">${controls}<span class="bp-grow"></span>
+            <div class="bp-step-main">${controls}
                 <button type="button" class="bp-icon-btn ${isOpen ? 'active' : ''}" data-act="gear" data-index="${i}" aria-label="這一步的設定" aria-expanded="${isOpen}"><i class="bi bi-sliders"></i></button>
             </div>
             ${!isOpen && tags.length ? `<div class="bp-tags">${tags.join('')}</div>` : ''}
             ${panel}
-            ${err.map(e => `<div class="bp-error">${escapeHtml(e.message)}</div>`).join('')}
+            ${err.map(problem => `<div class="bp-error">${escapeHtml(problem.message)}</div>`).join('')}
         </div>
     </li>`;
 }
@@ -1530,7 +1616,7 @@ function mountBrewPlanForm(root, { planId, draft }) {
 
     function renderErrors() {
         form.querySelectorAll('[data-error]').forEach(el => {
-            el.textContent = errors.filter(e => e.field === el.dataset.error).map(e => e.message).join('；');
+            el.textContent = errors.filter(p => p.field === el.dataset.error).map(p => p.message).join('；');
         });
     }
 
@@ -1617,8 +1703,7 @@ function mountBrewPlanForm(root, { planId, draft }) {
             showToast('已刪除');
             navigate('/plans');
         } catch (e) {
-            console.error(e);
-            showErrorToast(`刪除失敗：${e.message || e}`);
+            showFailureToast('刪除', e);
         }
     });
 
@@ -1644,8 +1729,7 @@ function mountBrewPlanForm(root, { planId, draft }) {
                 errors = [{ field: 'name', message: '已有同名計劃' }];
                 renderErrors();
             } else {
-                console.error(err);
-                showErrorToast(`儲存失敗：${err.message || err}`);
+                showFailureToast('儲存', err);
             }
         } finally {
             save.disabled = false;
@@ -1914,8 +1998,9 @@ function searchHitInRecord(r, kw) {
         || text('產地', r.origin) || text('處理法', r.process)
         || text('配方', r.blend_composition) || text('烘焙度', r.roast);
     if (hit) return hit;
-    for (const entry of Object.values(r.evaluations || {})) {
-        const m = flavorName('風味', entry?.flavors);
+    // 新制紀錄的香氣在 evaluations.aroma（#169），標成香氣；其他評分項目都是風味。
+    for (const [key, entry] of Object.entries(r.evaluations || {})) {
+        const m = flavorName(key === 'aroma' ? '香氣' : '風味', entry?.flavors);
         if (m) return m;
     }
     const aroma = r.observation?.aroma;
@@ -1930,7 +2015,8 @@ function searchHitInRecord(r, kw) {
         const a = text('乾香', aroma.dryAroma) || text('濕香', aroma.wetAroma) || text('香氣備註', aroma.notes);
         if (a) return a;
     }
-    return text('備註', r.notes) || text('瑕疵', r.defects);
+    // 「瑕疵」只用在杯測；沖煮、品鑑的 defects 叫負面風味（#169）。
+    return text('備註', r.notes) || text(r._type === 'session_cup' ? '瑕疵' : '負面風味', r.defects);
 }
 
 function searchHit(r, kw) {
@@ -1957,7 +2043,7 @@ function applyAdvancedFilters(rows) {
         // 杯測場次沒有自己的徽章：任一杯符合就算。
         const cups = r._type === 'session' ? (r.cups || []) : [r];
         if (kw && !searchHit(r, kw)) return false;
-        if (f.tiers.length && !cups.some(c => f.tiers.includes(c.coe_tier_id))) return false;
+        if (f.tiers.length && !cups.some(c => f.tiers.includes(scoreTier(c)?.id))) return false;
         if (f.dateFrom || f.dateTo) {
             const d = recordDateStr(r);
             if (!d) return false;
@@ -2134,7 +2220,7 @@ function openFilterDrawer() {
     const f = state.listFilter;
     const tierChips = totalScoreTiers.map(t => `
         <button type="button" class="filter-chip ${t.cssClass} ${f.tiers.includes(t.id) ? 'selected' : ''}"
-                data-tier-id="${t.id}">${t.medal} | ${escapeHtml(t.label)}</button>`).join('');
+                data-tier-id="${t.id}">${t.medal} ${escapeHtml(t.badgeName)} · ${escapeHtml(t.label)}</button>`).join('');
 
     const opener = document.activeElement;
     const backdrop = document.createElement('div');
@@ -2223,9 +2309,9 @@ async function viewRecordsList(root, query = {}) {
         <div class="filter-bar">
             <div class="filter-chip-row" role="group" aria-label="記錄類型">
                 <button type="button" class="filter-chip" data-filter-type="all">全部</button>
-                <button type="button" class="filter-chip" data-filter-type="cupping">沖煮</button>
-                <button type="button" class="filter-chip" data-filter-type="tasting">品鑑</button>
-                <button type="button" class="filter-chip" data-filter-type="session">杯測</button>
+                <button type="button" class="filter-chip" data-filter-type="cupping">${TYPE_LABELS.cupping}</button>
+                <button type="button" class="filter-chip" data-filter-type="tasting">${TYPE_LABELS.tasting}</button>
+                <button type="button" class="filter-chip" data-filter-type="session">${TYPE_LABELS.session}</button>
             </div>
             <div class="filter-q-wrap">
                 <input type="search" class="form-control form-control-sm" id="filter-q"
@@ -2334,7 +2420,7 @@ async function loadAndRenderCards() {
         listPendingSearch = false;
         console.error(e);
         container.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}
+            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -2439,7 +2525,7 @@ function renderRecordCard(r, kw = '') {
     // 場次卡的獎牌 / 分數取最高分那杯；沒有任何杯評過分時顯示「—」。
     const best = type === 'session' ? bestSessionCup(r.cups) : null;
     const scoreSrc = type === 'session' ? (best || {}) : r;
-    const tier = scoreSrc.coe_tier_id ? tierById(scoreSrc.coe_tier_id) : null;
+    const tier = scoreTier(scoreSrc);
     const score = typeof scoreSrc.coe_total === 'number' ? scoreSrc.coe_total.toFixed(1) : '—';
     const shop = shopName(r.shop_id);
     const date = fmtDate(recordDateIso(r));
@@ -2509,18 +2595,18 @@ function newModePickerOptions(shopId = null) {
         <div class="new-mode-picker">
             <a class="new-mode-picker-btn" href="#/new/cupping${suffix}">
                 <span class="new-mode-picker-icon"><i class="bi bi-cup-hot"></i></span>
-                <span class="new-mode-picker-label">沖煮</span>
+                <span class="new-mode-picker-label">${TYPE_LABELS.cupping}</span>
                 <span class="new-mode-picker-desc">記錄自家或樣品豆，含沖煮參數與評分</span>
             </a>
             <a class="new-mode-picker-btn" href="#/new/tasting${suffix}">
                 <span class="new-mode-picker-icon"><i class="bi bi-shop"></i></span>
-                <span class="new-mode-picker-label">品鑑</span>
+                <span class="new-mode-picker-label">${TYPE_LABELS.tasting}</span>
                 <span class="new-mode-picker-desc">記錄店家飲用體驗，含氛圍、裝潢、服務</span>
             </a>
             ${shopId ? '' : `
             <a class="new-mode-picker-btn" href="#/new/session">
                 <span class="new-mode-picker-icon"><i class="bi bi-grid-3x3-gap"></i></span>
-                <span class="new-mode-picker-label">杯測</span>
+                <span class="new-mode-picker-label">${TYPE_LABELS.session}</span>
                 <span class="new-mode-picker-desc">一次比較多支豆，每杯以編號或 A、B、C 編碼</span>
             </a>`}
         </div>`;
@@ -2556,7 +2642,7 @@ async function viewRecordDetail(root, { mode, recordId }) {
     } catch (e) {
         console.error(e);
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}
+            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -2574,8 +2660,7 @@ async function brewPlanStatus(r) {
 }
 
 function renderRecordDetail(mode, r, { planStatus = null } = {}) {
-    const tier = r.coe_tier_id ? tierById(r.coe_tier_id)
-        : (typeof r.coe_total === 'number' ? tierFromScore(r.coe_total) : null);
+    const tier = scoreTier(r);
     const score = typeof r.coe_total === 'number' ? r.coe_total.toFixed(1) : '—';
     const title = deriveTitle({ ...r, _type: mode });
     const shop = shopName(r.shop_id);
@@ -2611,11 +2696,11 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
 
         <div class="card coe-card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-award-fill"></i>CoE 總分</h3>
+                <h3 class="card-title"><i class="bi bi-award-fill"></i>分數</h3>
                 <div class="coe-total-block">
-                    <span class="coe-total-display">${score}</span>
+                    <span class="coe-total-display detail-score-value">${score}</span>
                     <span class="coe-total-of">/ 100</span>
-                    ${tier ? `<span class="coe-total-tier-badge" style="color:${tier.color}">[ ${tier.badgeName} ]</span>` : ''}
+                    ${tier ? tierBadgeHtml(tier, null, { tint: true }) : ''}
                     ${tier ? `<span class="coe-total-desc">${escapeHtml(tier.description)}</span>` : ''}
                 </div>
             </div>
@@ -2623,30 +2708,43 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
 
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>感官評估</h3>
-                ${renderEstimatedTotalBlock(r)}
-                ${renderDetailObservations(r)}
-                ${renderDetailReferences(r)}
-                ${renderDetailDefectsNotes(r)}
+                <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                ${renderDetailAdjustments(mode, r)}
+                ${(r.defects || (Array.isArray(r.defects_tags) && r.defects_tags.length))
+                    ? renderDetailDefectsNotes(r, '負面風味與備註')
+                    : renderDetailDefectsNotes(r, '備註', 'bi-pencil')}
             </div>
         </div>`;
 }
 
-// 預估總分（36 + 8 項）— 沖煮 / 品鑑詳細頁與杯測場次的每一杯共用。
-// 未評分（coe_total null，只有杯測場次會這樣）只給數字不給徽章：8 項沒動過時
-// 預設都是 5，掛上 [ 瑕疵 ] 會和標頭的「未評分」互相矛盾。
-function renderEstimatedTotalBlock(r) {
-    const estTotal = computeEstimatedTotalFromRecord(r);
-    if (estTotal == null) return '';
-    const estTier = typeof r.coe_total === 'number' ? tierFromScore(estTotal) : null;
-    return `
-        <div class="evaluation-estimated-total">
-            <span class="evaluation-estimated-label">預估總分</span>
-            <span class="evaluation-estimated-value">${estTotal.toFixed(1)}</span>
-            <span class="evaluation-estimated-of">/ 100</span>
-            ${estTier ? `<span class="evaluation-estimated-tier" style="color:${estTier.color}">[ ${estTier.badgeName} ]</span>` : ''}
-            <span class="evaluation-estimated-hint">36 + 8 項分數加總</span>
-        </div>`;
+// 沖煮 / 品鑑詳細頁的 8 項（#169）。分數一律是紀錄上的 coe_total（舊紀錄是當時親手選的），
+// 這裡只顯示各項調整分；舊紀錄的參考分在 recordAdjustments 換算，不標「舊制」。
+// 舊紀錄的香氣內容在 observation.aroma；描述標籤新舊紀錄都列出（adjustChipSpec）。
+function renderDetailAdjustments(mode, r) {
+    const values = recordAdjustments(mode, r);
+    const legacy = !isAdjustmentRecord(mode, r);
+    const flavorChips = ids => (Array.isArray(ids) ? ids : [])
+        .map(decodeFlavorMeta).filter(Boolean)
+        .map(m => `<span class="detail-flavor-chip" style="--ft-color:${m.color}">${escapeHtml(m.name)}</span>`).join('');
+    return `<div class="detail-adjust-list">${adjustmentFields.map(f => {
+        const data = (legacy && f.key === 'aroma' ? r.observation?.aroma : r.evaluations?.[f.key]) || {};
+        const chips = flavorChips(data.flavors);
+        const chipRows = renderChipDetailRows(adjustChipSpec(f.key), data);
+        const v = values[f.key];
+        return `
+            <div class="detail-adjust-item">
+                <div class="detail-adjust-row${adjustmentTier(v) ? ` ${adjustmentTier(v).cssClass}` : ''}" data-level="${adjustmentTier(v) ? 'set' : 'none'}">
+                    <span class="adjust-dot" aria-hidden="true"></span>
+                    <span class="detail-adjust-label">${escapeHtml(f.label)}</span>
+                    <span class="detail-adjust-value">${formatAdjustment(v)}</span>
+                </div>
+                ${data.dryAroma ? `<div class="detail-eval-row"><span class="detail-eval-key">乾香</span><span class="detail-eval-val">${escapeHtml(data.dryAroma)}</span></div>` : ''}
+                ${data.wetAroma ? `<div class="detail-eval-row"><span class="detail-eval-key">濕香</span><span class="detail-eval-val">${escapeHtml(data.wetAroma)}</span></div>` : ''}
+                ${chipRows}
+                ${chips ? `<div class="detail-flavor-row">${chips}</div>` : ''}
+                ${data.notes ? `<p class="detail-eval-notes">${escapeHtml(data.notes)}</p>` : ''}
+            </div>`;
+    }).join('')}</div>`;
 }
 
 // 豆子基本資訊列（沖煮詳細頁與杯測場次的每一杯共用）。
@@ -2823,80 +2921,20 @@ function renderChipDetailRows(spec, data) {
     return html;
 }
 
-function renderDetailObservations(r) {
-    if (!r.observation) return '';
-    return observationFields.map(f => {
-        const data = r.observation[f.key];
-        if (!data) return '';
-        const flavorChips = (data.flavors || [])
-            .map(decodeFlavorMeta).filter(Boolean)
-            .map(m => `<span class="detail-flavor-chip" style="--ft-color:${m.color}">${escapeHtml(m.name)}</span>`).join('');
-        const chipRows = renderChipDetailRows(observationOptions[f.key], data);
-        const hasContent = data.dryAroma || data.wetAroma || data.notes || flavorChips || chipRows;
-        if (!hasContent) return '';
-        return `
-            <div class="detail-eval-section">
-                <h4 class="detail-eval-section-title">
-                    <span class="eval-icon"><i class="bi ${f.icon}"></i></span>${escapeHtml(f.label)}
-                </h4>
-                ${data.dryAroma ? `<div class="detail-eval-row"><span class="detail-eval-key">乾香</span><span class="detail-eval-val">${escapeHtml(data.dryAroma)}</span></div>` : ''}
-                ${data.wetAroma ? `<div class="detail-eval-row"><span class="detail-eval-key">濕香</span><span class="detail-eval-val">${escapeHtml(data.wetAroma)}</span></div>` : ''}
-                ${chipRows}
-                ${flavorChips ? `<div class="detail-flavor-row">${flavorChips}</div>` : ''}
-                ${data.notes ? `<p class="detail-eval-notes">${escapeHtml(data.notes)}</p>` : ''}
-            </div>`;
-    }).join('');
-}
-
-function renderDetailReferences(r) {
-    if (!r.evaluations) return '';
-    return referenceFields.map(f => {
-        const data = r.evaluations[f.key];
-        if (!data) return '';
-        const score = typeof data.score === 'number' ? data.score.toFixed(1) : '—';
-        const chipRows = renderChipDetailRows(evaluationOptions[f.key], data);
-        const flavorChips = (data.flavors || [])
-            .map(decodeFlavorMeta).filter(Boolean)
-            .map(m => `<span class="detail-flavor-chip" style="--ft-color:${m.color}">${escapeHtml(m.name)}</span>`).join('');
-        return `
-            <div class="detail-eval-section">
-                <h4 class="detail-eval-section-title">
-                    <span class="eval-icon"><i class="bi ${f.icon}"></i></span>
-                    <span class="detail-eval-section-label">${escapeHtml(f.label)}</span>
-                    <span class="detail-eval-score">${score} / 8</span>
-                </h4>
-                ${chipRows}
-                ${flavorChips ? `<div class="detail-flavor-row">${flavorChips}</div>` : ''}
-                ${data.notes ? `<p class="detail-eval-notes">${escapeHtml(data.notes)}</p>` : ''}
-            </div>`;
-    }).join('');
-}
-
-function renderDetailDefectsNotes(r) {
+// label：杯測叫「瑕疵與備註」；沖煮 / 品鑑叫「負面風味與備註」（「瑕疵」只用在杯測，#169）。
+function renderDetailDefectsNotes(r, label = '瑕疵與備註', icon = 'bi-exclamation-diamond') {
     const defectsTags = Array.isArray(r.defects_tags) ? r.defects_tags : [];
     if (!r.defects && !r.notes && defectsTags.length === 0) return '';
     return `
         <div class="detail-eval-section">
             <h4 class="detail-eval-section-title">
-                <span class="eval-icon"><i class="bi bi-exclamation-diamond"></i></span>
-                <span class="detail-eval-section-label">瑕疵與備註</span>
+                <span class="eval-icon"><i class="bi ${icon}"></i></span>
+                <span class="detail-eval-section-label">${escapeHtml(label)}</span>
             </h4>
             ${renderChipRow(defectsTags)}
             ${r.defects ? `<div class="detail-eval-row"><span class="detail-eval-key">補充</span><span class="detail-eval-val">${escapeHtml(r.defects)}</span></div>` : ''}
             ${r.notes ? `<p class="detail-eval-notes">${escapeHtml(r.notes)}</p>` : ''}
         </div>`;
-}
-
-function computeEstimatedTotalFromRecord(r) {
-    if (!r.evaluations) return null;
-    let sum = 0;
-    let any = false;
-    for (const f of referenceFields) {
-        const s = r.evaluations[f.key]?.score;
-        if (typeof s === 'number') { sum += s; any = true; }
-        else sum += 5;
-    }
-    return any ? 36 + sum : null;
 }
 
 function recordFlavorLeafIds(r) {
@@ -3187,11 +3225,11 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     root.innerHTML = '';
     root.appendChild(tpl.content.cloneNode(true));
 
-    state.currentForm = { mode, recordId, prefillShopId };
+    const form = { mode, recordId, prefillShopId };
+    state.currentForm = form;
 
     setFormMode(mode);
-    initCoeWidget();
-    initEvaluationAccordion();
+    initAdjustmentWidget();
     bindFormHandlers();
 
     await refreshShopsCache();
@@ -3220,6 +3258,84 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
         document.getElementById('f-save-label').textContent = '儲存';
         document.getElementById('f-delete').hidden = true;
     }
+    if (state.currentForm === form) guardFormLeave(form);
+}
+
+// ─── 離開提醒（沖煮 / 品鑑，#169） ──────────────────────────────────────────
+// 表單有任何輸入時，換頁（hashchange）或關分頁（beforeunload）前要確認。不做草稿
+// 或自動暫存（#137 刻意拿掉了）。「有輸入」= payload 和掛載完成那一刻不同，或店家
+// 筆記改過。按下儲存且通過檢查後就拆掉，存檔中離開不會再問。
+let formLeaveGuard = null; // { form, hash, baseline }
+
+function formPayloadSnapshot(mode) {
+    return JSON.stringify(buildFormPayload(mode));
+}
+
+function guardFormLeave(form) {
+    formLeaveGuard = { form, hash: location.hash, baseline: formPayloadSnapshot(form.mode) };
+}
+
+function formHasUnsavedInput() {
+    const g = formLeaveGuard;
+    if (!g || state.currentForm !== g.form) return false;
+    return formPayloadSnapshot(g.form.mode) !== g.baseline || formShopNoteIsDirty();
+}
+
+function confirmFormLeave() {
+    return confirmDialog({
+        title: '離開表單',
+        message: '尚未儲存，確定離開？',
+        confirmText: '離開',
+        danger: true,
+    });
+}
+
+let leavePromptOpen = false;
+
+// 問一次，true = 離開。對話框開著時又按了上一頁，網址已經不是表單：取消就 push 一格
+// 回表單（Back 之後 = […, 列表, 表單]，再按 Back 回得去）。前進、手打網址後取消會
+// 多留一格，要逐格記序號才分得出方向，不值得。
+async function askFormLeave(guard) {
+    leavePromptOpen = true;
+    const ok = await confirmFormLeave();
+    leavePromptOpen = false;
+    if (formLeaveGuard !== guard) return false;
+    if (!ok && location.hash !== guard.hash) history.pushState(history.state, '', guard.hash);
+    return ok;
+}
+
+// App 內的路由連結（tabbar…）在換 hash 之前就攔下來問，瀏覽紀錄完全不動。
+// 修飾鍵 / 非左鍵是開新分頁，照瀏覽器的來。
+async function onLeaveLinkClick(e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link = e.target.closest?.('a[href^="#/"]');
+    if (!link || !formHasUnsavedInput()) return;
+    const target = link.getAttribute('href');
+    if (target === location.hash) return;
+    e.preventDefault();
+    const guard = formLeaveGuard;
+    if (!(await askFormLeave(guard))) return;
+    formLeaveGuard = null;
+    // navigate：對話框開著時若已按上一頁到同一個 hash，就不會有 hashchange，得自己畫。
+    navigate(target.slice(1));
+}
+
+// 上一頁、手打網址：hash 已經換了才知道。對話框開著時再換的 hash 不另外問，
+// 等那一個對話框決定（離開就畫最後停的那一頁）。
+async function onHashChange() {
+    if (leavePromptOpen) return;
+    const guard = formLeaveGuard;
+    if (guard && location.hash !== guard.hash && formHasUnsavedInput()) {
+        if (!(await askFormLeave(guard))) return;
+    }
+    formLeaveGuard = null;
+    renderRoute();
+}
+
+function onBeforeUnload(e) {
+    if (!formHasUnsavedInput()) return;
+    e.preventDefault();
+    e.returnValue = '';
 }
 
 function applyShopPrefill(shopId) {
@@ -3719,7 +3835,8 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         } catch (err) {
             if (seq !== googleSeq || !document.body.contains(backdrop)) return;
             lastGoogleQuery = '';   // 失敗不算查過，讓使用者能再試一次
-            showGoogleNote(`Google 搜尋失敗：${escapeHtml(err.message || String(err))}`);
+            console.error(err);
+            showGoogleNote(escapeHtml(failureText('Google 搜尋', err)));
         }
     }
 
@@ -3783,7 +3900,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
             creating = false;
             btn.disabled = false;
             if (addrEl) addrEl.textContent = addrText;
-            showErrorToast('新增店家失敗：' + (err.message || err));
+            showFailureToast('新增店家', err);
         }
     }
 
@@ -3804,104 +3921,245 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
     searchEl.focus();
 }
 
-// ─── CoE widget ──────────────────────────────────────────────────────────────
-function initCoeWidget() {
-    coeState.coeTotal = 82;
-    coeState.selectedTierId = 'common';
-    renderTierMedals();
-    renderScoreChips(tierById('common'));
-    refreshTotalDisplay();
+// ─── 調整分元件（沖煮 / 品鑑，#169） ─────────────────────────────────────────
+// #tpl-form 每次掛載呼叫一次 initAdjustmentWidget。8 項的值在 adjustState.values
+// （null = 未判斷），筆記與風味輪（只有香氣、風味）收在各列的展開區；最終備註
+// 在下面另一張卡。沖煮 / 品鑑不再記負面風味（舊紀錄的照樣顯示）。杯測場次不用這套。
+// legacyCup：杯測裡正在看的舊杯（改版前存的，不論當時有沒有評分）。評分唯讀、分數用它當時的
+// （沒評過就維持未評分），存檔時評分欄位原樣寫回；按「重新評分」才清掉、改用新制（#183）。
+const adjustState = { values: {}, legacyCup: null };
+
+// 剛在表單新增、還沒存過的杯沒有 schema_version，不算舊杯。
+function isLegacyCup(c) {
+    return typeof c?.schema_version === 'number' && c.schema_version < ADJUSTMENT_SCHEMA.session_cup;
 }
 
-function renderTierMedals() {
-    const row = document.getElementById('medalRow');
-    if (!row) return;
-    row.innerHTML = '';
-    totalScoreTiers.forEach(t => {
-        const selected = (t.id === coeState.selectedTierId);
-        const cell = document.createElement('div');
-        cell.className = 'medal-cell' + (selected ? ' selected' : '');
+// 舊杯的提示列：顯示保留的原分數，提供「重新評分」。
+function renderAdjustLegacy() {
+    const box = document.getElementById('adjustLegacy');
+    if (!box) return;
+    const legacy = adjustState.legacyCup;
+    box.hidden = !legacy;
+    if (legacy) {
+        document.getElementById('adjustLegacyText').textContent = typeof legacy.coe_total === 'number'
+            ? `舊制評分，保留原分數 ${legacy.coe_total.toFixed(1)}`
+            : '舊制的杯，當時沒有評分';
+    }
+}
 
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `tier-medal ${t.cssClass}` + (selected ? ' selected' : '');
-        btn.dataset.tierId = t.id;
-        btn.setAttribute('aria-pressed', selected);
-        btn.setAttribute('aria-label', `${t.name} ${t.label}`);
-        btn.innerHTML = `<span class="medal-text">${t.medal}</span>`;
-        btn.addEventListener('click', () => selectTier(t.id));
+// 杯測舊杯的「重新評分」：8 項清成未判斷、筆記與標籤清空，這一杯改用新制。
+function resetAdjustments() {
+    adjustState.legacyCup = null;
+    adjustmentFields.forEach(f => {
+        adjustState.values[f.key] = null;
+        const notesEl = document.getElementById(`${f.key}_notes`);
+        if (notesEl) notesEl.value = '';
+        syncNotesSlot(`${f.key}_notes`, '');
+        if (f.hasFlavorWheel) applyFlavorSelections(`${f.key}_flavorList`, []);
+        Object.keys(adjustChipSpec(f.key) || {}).forEach(sub => writeChipGroup(`${f.key}_${sub}`, []));
+        renderAdjustRow(f.key);
+    });
+    renderAdjustLegacy();
+    renderScoreBar();
+}
 
-        const lbl = document.createElement('span');
-        lbl.className = 'medal-range-label';
-        lbl.textContent = t.label;
+// 每一項展開後的描述標籤：沿用 #169 之前的選項（香氣用 observationOptions），只做記錄、不影響分數。
+function adjustChipSpec(key) {
+    return key === 'aroma' ? observationOptions.aroma : evaluationOptions[key];
+}
 
-        cell.appendChild(btn);
-        cell.appendChild(lbl);
-        row.appendChild(cell);
+function adjustRowHtml(f) {
+    const k = f.key;
+    const label = escapeHtml(f.label);
+    const wheel = f.hasFlavorWheel
+        ? `<span class="form-label">風味（點選後展開細項）</span>
+           <div id="${k}_flavorList" class="flavor-wheel"></div>`
+        : '';
+    return `<div class="adjust-item" data-adjust-key="${k}" data-level="none">
+        <div class="adjust-row">
+            <span class="adjust-dot" aria-hidden="true"></span>
+            <span class="adjust-name">
+                <span class="adjust-label">${label}</span>
+                <span class="adjust-summary" id="${k}_adjSummary"></span>
+            </span>
+            <span class="adjust-stepper" role="group" aria-label="${label}">
+                <button type="button" class="adjust-btn" data-adjust="minus" aria-label="${label} 減分">−</button>
+                <button type="button" class="adjust-value" data-adjust="zero">—</button>
+                <button type="button" class="adjust-btn" data-adjust="plus" aria-label="${label} 加分">＋</button>
+            </span>
+            <button type="button" class="adjust-expand" aria-expanded="false"
+                    aria-controls="adjust_body_${k}" aria-label="${label} 筆記">
+                <i class="bi bi-chevron-down"></i>
+            </button>
+        </div>
+        <div class="adjust-body" id="adjust_body_${k}" hidden>
+            ${wheel}
+            ${Object.entries(adjustChipSpec(k) || {})
+                .map(([sub, o]) => chipGroupHtml(`${k}_${sub}`, o.label, o.type, o.options)).join('')}
+            ${notesSlotHtml(`${k}_notes`)}
+        </div>
+    </div>`;
+}
+
+function initAdjustmentWidget() {
+    const list = document.getElementById('adjustList');
+    if (!list) return;
+    adjustState.values = Object.fromEntries(adjustmentFields.map(f => [f.key, null]));
+    adjustState.legacyCup = null; // 上一個表單（杯測的舊杯）留下的，不能帶進新表單
+    list.innerHTML = adjustmentFields.map(adjustRowHtml).join('');
+
+    adjustmentFields.forEach(f => {
+        if (f.hasFlavorWheel) renderFlavorWheel(`${f.key}_flavorList`, () => updateAdjustSummary(f.key));
+        renderAdjustRow(f.key);
+    });
+    renderScoreBar();
+
+    list.addEventListener('click', e => {
+        const item = e.target.closest('.adjust-item');
+        if (!item) return;
+        const key = item.dataset.adjustKey;
+        const chip = e.target.closest('.chip[data-chip-value]');
+        if (chip) {
+            const group = chip.closest('.chip-group');
+            if (group.dataset.chipType === 'multi') {
+                chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
+            } else {
+                group.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b === chip)));
+            }
+            return;
+        }
+        const stepBtn = e.target.closest('[data-adjust]');
+        if (stepBtn) {
+            setAdjustment(key, stepAdjustment(adjustState.values[key], stepBtn.dataset.adjust));
+            return;
+        }
+        const expand = e.target.closest('.adjust-expand');
+        if (expand) {
+            const open = expand.getAttribute('aria-expanded') !== 'true';
+            expand.setAttribute('aria-expanded', String(open));
+            item.classList.toggle('is-open', open);
+            document.getElementById(`adjust_body_${key}`).hidden = !open;
+        }
+    });
+    list.addEventListener('input', e => {
+        const key = e.target.closest('.adjust-item')?.dataset.adjustKey;
+        if (key) updateAdjustSummary(key);
     });
 }
 
-function renderScoreChips(tier) {
-    const row = document.getElementById('scoreChipRow');
-    if (!row) return;
-    row.innerHTML = '';
-    row.style.setProperty('--tier-color', tier.color);
-    scoresInTier(tier).forEach(s => {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        const sel = Math.abs(s - coeState.coeTotal) < 1e-6;
-        chip.className = 'score-chip' + (sel ? ' selected' : '');
-        chip.dataset.score = s;
-        chip.setAttribute('aria-pressed', sel);
-        chip.textContent = Number.isInteger(s) ? `${s}` : s.toFixed(1);
-        chip.addEventListener('click', () => selectScore(s));
-        row.appendChild(chip);
+function setAdjustment(key, value) {
+    adjustState.values[key] = value;
+    renderAdjustRow(key);
+    renderScoreBar();
+}
+
+function renderAdjustRow(key) {
+    const item = document.querySelector(`.adjust-item[data-adjust-key="${key}"]`);
+    if (!item) return;
+    const value = adjustState.values[key];
+    const label = adjustmentFields.find(f => f.key === key).label;
+    // 顏色用等級（adjustmentTier）；未判斷沒有等級 class，圓點空心。
+    const tier = adjustmentTier(value);
+    item.classList.remove(...totalScoreTiers.map(t => t.cssClass));
+    if (tier) item.classList.add(tier.cssClass);
+    item.dataset.level = tier ? 'set' : 'none';
+    const valueBtn = item.querySelector('.adjust-value');
+    valueBtn.textContent = formatAdjustment(value);
+    valueBtn.setAttribute('aria-label',
+        `${label}：${value == null ? '未判斷' : formatAdjustment(value)}，點一下設為普通 0`);
+    // 舊杯的評分唯讀：按鍵停用、展開區收起（筆記與標籤要按「重新評分」後才能改）。
+    const legacy = !!adjustState.legacyCup;
+    item.querySelectorAll('[data-adjust]').forEach(b => {
+        b.disabled = legacy || (b.dataset.adjust === 'minus' && value === -1);
     });
+    const expand = item.querySelector('.adjust-expand');
+    expand.hidden = legacy;
+    if (legacy && expand.getAttribute('aria-expanded') === 'true') expand.click();
+    updateAdjustSummary(key);
 }
 
-function selectTier(tierId, opts = {}) {
-    const tier = tierById(tierId);
-    coeState.selectedTierId = tierId;
-    // coeTotal null = 杯測場次裡「還沒點分數」的杯：點徽章只切換分數列，不直接給分。
-    if (coeState.coeTotal != null && !(coeState.coeTotal >= tier.min && coeState.coeTotal <= tier.max)) {
-        coeState.coeTotal = opts.scoreOverride != null ? opts.scoreOverride : tier.min;
-    }
-    renderTierMedals();
-    renderScoreChips(tier);
-    refreshTotalDisplay();
+// 折疊時和名稱同一行的摘要：選了的風味用該類別顏色的小點，有筆記就一個筆記圖示。
+function updateAdjustSummary(key) {
+    const el = document.getElementById(`${key}_adjSummary`);
+    if (!el) return;
+    const field = adjustmentFields.find(f => f.key === key);
+    const ids = field.hasFlavorWheel ? getSelectedFlavorIds(`${key}_flavorList`) : [];
+    const leaves = ids.filter(id => !ids.some(o => o !== id && o.startsWith(id + '__')));
+    const dots = leaves.map(decodeFlavorMeta).filter(Boolean).slice(0, 6)
+        .map(m => `<span class="adjust-flavor-dot" style="--ft-color:${m.color}" title="${escapeHtml(m.name)}"></span>`)
+        .join('');
+    const hasNotes = !!document.getElementById(`${key}_notes`)?.value.trim();
+    el.innerHTML = dots + (hasNotes ? '<i class="bi bi-journal-text adjust-note-icon" aria-label="有筆記"></i>' : '');
 }
 
-function selectScore(score) {
-    // 未評分的杯直接點預設（銅）列的分數：徽章跟著分數走，coe_tier_id 才不會存成 null。
-    if (coeState.selectedTierId == null) {
-        coeState.selectedTierId = tierFromScore(score).id;
-        renderTierMedals();
-    }
-    coeState.coeTotal = score;
-    renderScoreChips(tierById(coeState.selectedTierId));
-    refreshTotalDisplay();
-}
-
-function refreshTotalDisplay() {
-    const display = document.getElementById('coeTotalDisplay');
-    if (!display) return;
-    const badge = document.getElementById('coeTotalTierBadge');
-    if (coeState.coeTotal == null) {
-        // 杯測場次的未評分杯
-        display.textContent = '—';
-        badge.textContent = '[ 未評分 ]';
-        badge.style.color = '';
-        document.getElementById('coeTotalDesc').textContent = '';
+function renderScoreBar() {
+    const bar = document.getElementById('scoreBar');
+    if (!bar) return;
+    const total = adjustmentFields.length;
+    const legacy = adjustState.legacyCup;
+    const score = legacy ? (legacy.coe_total ?? null) : scoreFromAdjustments(adjustState.values);
+    const judged = adjustmentFields.filter(f => typeof adjustState.values[f.key] === 'number').length;
+    const done = legacy && score != null ? total : judged;
+    if (score == null) {
+        bar.className = 'score-bar is-unscored';
+        bar.style.setProperty('--ring', String(done / total));
+        bar.innerHTML = `
+            <span class="score-ring"><span class="score-ring-text">${done}</span></span>
+            <span class="score-bar-value">未評分 · ${done}/${total}</span>`;
         return;
     }
-    const tier = tierById(coeState.selectedTierId);
-    display.textContent = coeState.coeTotal.toFixed(1);
-    badge.textContent = `[ ${tier.badgeName} ]`;
-    badge.style.color = tier.color;
-    document.getElementById('coeTotalDesc').textContent = tier.description;
+    const { tier, next, fraction, toNext } = tierProgress(score);
+    bar.className = `score-bar is-scored ${tier.cssClass}`;
+    bar.style.setProperty('--ring', String(fraction));
+    bar.innerHTML = `
+        <span class="score-ring"><span class="score-ring-text">${escapeHtml(tier.medal)}</span></span>
+        <span class="score-bar-value">${score.toFixed(1)}</span>
+        <span class="score-bar-desc">${escapeHtml(tier.badgeName)} · ${escapeHtml(tier.description)}</span>
+        ${next ? `<span class="score-bar-next">距${escapeHtml(next.badgeName)}還差 ${toNext.toFixed(1)}</span>` : ''}`;
 }
 
-// ─── Evaluation accordion ────────────────────────────────────────────────────
+function buildAdjustmentPayload() {
+    const score = scoreFromAdjustments(adjustState.values);
+    const evaluations = {};
+    adjustmentFields.forEach(f => {
+        const entry = {
+            score: adjustState.values[f.key],
+            notes: document.getElementById(`${f.key}_notes`)?.value || '',
+        };
+        if (f.hasFlavorWheel) entry.flavors = getSelectedFlavorIds(`${f.key}_flavorList`);
+        Object.keys(adjustChipSpec(f.key) || {}).forEach(sub => {
+            entry[sub] = readChipGroup(`${f.key}_${sub}`);
+        });
+        evaluations[f.key] = entry;
+    });
+    return {
+        coe_total: score,
+        coe_tier_id: score == null ? null : tierFromScore(score).id,
+        evaluations,
+        observation: {},
+    };
+}
+
+// 只有 applyRecordToForm 會用（目前沒有路由會編輯既有的沖煮 / 品鑑）。
+function applyAdjustmentsToForm(mode, r) {
+    const values = recordAdjustments(mode, r);
+    const legacy = !isAdjustmentRecord(mode, r);
+    adjustmentFields.forEach(f => {
+        adjustState.values[f.key] = values[f.key];
+        const data = (legacy && f.key === 'aroma' ? r.observation?.aroma : r.evaluations?.[f.key]) || {};
+        const notesEl = document.getElementById(`${f.key}_notes`);
+        if (notesEl) notesEl.value = data.notes || '';
+        syncNotesSlot(`${f.key}_notes`, data.notes);
+        if (f.hasFlavorWheel) {
+            applyFlavorSelections(`${f.key}_flavorList`, Array.isArray(data.flavors) ? data.flavors : []);
+        }
+        Object.keys(adjustChipSpec(f.key) || {}).forEach(sub => writeChipGroup(`${f.key}_${sub}`, data[sub]));
+        renderAdjustRow(f.key);
+    });
+    renderScoreBar();
+}
+
+// ─── Chip groups and notes slots ─────────────────────────────────────────────
 // 共用：渲染 button-style chip 群組（single / multi）
 // 兩種型別都用 role="group"：children 是 toggle button（aria-pressed），
 // 不符合 radiogroup 的 ARIA 規範（後者期望 role="radio" + aria-checked + 鍵盤導覽）。
@@ -3987,81 +4245,13 @@ function syncNotesSlot(textareaId, value) {
     else collapseNotesSlot(textareaId);
 }
 
-function wrapAccordionItem(key, label, icon, body) {
-    const iconHtml = icon
-        ? `<span class="eval-icon"><i class="bi ${icon}"></i></span>` : '';
-    return `<div class="accordion-item">
-        <h2 class="accordion-header" id="heading_${key}">
-            <button class="accordion-button collapsed" type="button"
-                    data-bs-toggle="collapse" data-bs-target="#collapse_${key}"
-                    aria-expanded="false" aria-controls="collapse_${key}">
-                ${iconHtml}<span class="eval-label">${label}</span>
-                <span id="${key}_summary" class="eval-summary"></span>
-            </button>
-        </h2>
-        <div id="collapse_${key}" class="accordion-collapse collapse"
-             aria-labelledby="heading_${key}">
-            <div class="accordion-body">${body}</div>
-        </div>
-    </div>`;
-}
-
-function generateReferenceItem(field) {
-    const key = field.key;
-    let body = `
-        <div class="mb-3">
-            <div class="ref-slider-group">
-                <input type="range" class="form-range" id="${key}_score"
-                       min="4" max="8" step="0.5" value="5" data-ref-score="${key}">
-                <span class="ref-slider-value" id="${key}_score_value">5.0</span>
-            </div>
-            <div class="small-hint">參考分 4-8（預設 5），不影響上方 CoE 總分。</div>
-        </div>`;
-
-    const chipSpec = evaluationOptions[key];
-    if (chipSpec) {
-        Object.entries(chipSpec).forEach(([subKey, spec]) => {
-            body += chipGroupHtml(`${key}_${subKey}`, spec.label, spec.type, spec.options);
-        });
-    }
-
-    if (field.hasFlavorWheel) {
-        body += `<label class="form-label mt-3">風味（點選後展開細項）:</label>
-            <div id="${key}_flavorList" class="flavor-wheel"></div>`;
-    }
-
-    body += `<div class="mt-3">${notesSlotHtml(`${key}_notes`)}</div>`;
-    return wrapAccordionItem(key, field.label, field.icon, body);
-}
-
-function generateObservationItem(field) {
-    const key = field.key;
-    let body = `
-        <div class="small-hint mb-2">香氣為觀察項，不計分。</div>
-        <label class="form-label">乾香:</label>
-        <textarea id="${key}_dryAroma" class="form-control mb-2" rows="2"></textarea>
-        <label class="form-label">濕香:</label>
-        <textarea id="${key}_wetAroma" class="form-control mb-2" rows="2"></textarea>`;
-    const chipSpec = observationOptions[key];
-    if (chipSpec) {
-        Object.entries(chipSpec).forEach(([subKey, spec]) => {
-            body += chipGroupHtml(`${key}_${subKey}`, spec.label, spec.type, spec.options);
-        });
-    }
-    if (field.hasFlavorWheel) {
-        body += `<label class="form-label mt-2">風味（點選後展開細項）:</label>
-            <div id="${key}_flavorList" class="flavor-wheel"></div>`;
-    }
-    body += `<div class="mt-3">${notesSlotHtml(`${key}_notes`)}</div>`;
-    return wrapAccordionItem(key, field.label, field.icon, body);
-}
-
-function generateDefectsItem() {
-    const body = `
-        ${chipGroupHtml('defects_tags', '常見瑕疵', 'multi', defectsOptions)}
+// 只剩杯測在用（word = 「瑕疵」）；沖煮 / 品鑑已不記負面風味。
+function defectsBodyHtml(word) {
+    return `
+        ${chipGroupHtml('defects_tags', `常見${word}`, 'multi', defectsOptions)}
         <label for="f-defects" class="form-label mt-2">補充說明</label>
         <textarea id="f-defects" class="form-control mb-2" rows="2"
-                  placeholder="其他瑕疵描述（選填）..."></textarea>
+                  placeholder="其他${word}描述（選填）..."></textarea>
         <div class="notes-slot" data-notes-slot="f-notes">
             <button type="button" class="notes-toggle" data-notes-target="f-notes"
                     aria-controls="f-notes-body" aria-expanded="false">
@@ -4073,178 +4263,8 @@ function generateDefectsItem() {
                           placeholder="請輸入額外的備註..."></textarea>
             </div>
         </div>`;
-    return wrapAccordionItem('defects', '瑕疵與備註', 'bi-exclamation-diamond', body);
 }
 
-function initEvaluationAccordion() {
-    const accordion = document.getElementById('evaluationAccordion');
-    if (!accordion) return;
-    accordion.innerHTML = [
-        ...observationFields.map(generateObservationItem),
-        ...referenceFields.map(generateReferenceItem),
-        generateDefectsItem(),
-    ].join('');
-
-    observationFields.forEach(f => {
-        if (f.hasFlavorWheel) {
-            renderFlavorWheel(`${f.key}_flavorList`, () => updateObservationSummary(f.key));
-        }
-    });
-    referenceFields.forEach(f => {
-        if (f.hasFlavorWheel) {
-            renderFlavorWheel(`${f.key}_flavorList`, () => updateRefSummary(f.key));
-        }
-        setReferenceScore(f.key, 5);
-    });
-
-    updateEstimatedTotalDisplay();
-    updateDefectsSummary();
-
-    accordion.addEventListener('input', e => {
-        const key = e.target.dataset.refScore;
-        if (key) onRefScoreInput(key);
-    });
-    accordion.addEventListener('click', e => {
-        const btn = e.target.closest('.chip[data-chip-value]');
-        if (!btn) return;
-        const group = btn.closest('.chip-group');
-        if (!group) return;
-        const isMulti = group.dataset.chipType === 'multi';
-        if (isMulti) {
-            const next = btn.getAttribute('aria-pressed') === 'true' ? 'false' : 'true';
-            btn.setAttribute('aria-pressed', next);
-        } else {
-            group.querySelectorAll('.chip').forEach(b =>
-                b.setAttribute('aria-pressed', String(b === btn)));
-        }
-        const name = group.dataset.chipName;
-        if (name === 'defects_tags') {
-            updateDefectsSummary();
-            return;
-        }
-        const refKey = name.split('_')[0];
-        if (referenceFields.some(f => f.key === refKey)) updateRefSummary(refKey);
-        else if (observationFields.some(f => f.key === refKey)) updateObservationSummary(refKey);
-    });
-}
-
-function onRefScoreInput(key) {
-    const slider = document.getElementById(`${key}_score`);
-    const valueEl = document.getElementById(`${key}_score_value`);
-    const v = parseFloat(slider.value);
-    valueEl.textContent = v.toFixed(1);
-    const pct = ((v - 4) / 4) * 100;
-    slider.style.setProperty('--slider-fill', `${pct}%`);
-    updateRefSummary(key);
-    updateEstimatedTotalDisplay();
-}
-
-function calculateEstimatedTotal() {
-    return 36 + referenceFields.reduce((sum, f) => sum + getReferenceScore(f.key), 0);
-}
-
-function updateEstimatedTotalDisplay() {
-    const valueEl = document.getElementById('evalEstimatedValue');
-    if (!valueEl) return;
-    const v = calculateEstimatedTotal();
-    valueEl.textContent = v.toFixed(1);
-    const tier = tierFromScore(v);
-    const badge = document.getElementById('evalEstimatedTier');
-    if (badge) {
-        if (tier) {
-            badge.textContent = `[ ${tier.badgeName} ]`;
-            badge.style.color = tier.color;
-        } else {
-            badge.textContent = '';
-        }
-    }
-}
-
-function updateDefectsSummary() {
-    const summaryEl = document.getElementById('defects_summary');
-    if (!summaryEl) return;
-    const tags = readChipGroup('defects_tags') || [];
-    const defects = document.getElementById('f-defects')?.value?.trim() || '';
-    const notes = document.getElementById('f-notes')?.value?.trim() || '';
-    const tagPreview = tags.length > 0
-        ? tags.slice(0, 3).join('、') + (tags.length > 3 ? `…(+${tags.length - 3})` : '')
-        : '';
-    const text = [tagPreview, defects, notes].filter(Boolean).join(' / ');
-    if (!text) {
-        summaryEl.textContent = '';
-        return;
-    }
-    summaryEl.textContent = text.length > 40 ? text.slice(0, 40) + '…' : text;
-}
-
-function setReferenceScore(key, value) {
-    const slider = document.getElementById(`${key}_score`);
-    if (!slider) return;
-    slider.value = value;
-    onRefScoreInput(key);
-}
-
-function getReferenceScore(key) {
-    const slider = document.getElementById(`${key}_score`);
-    return slider ? parseFloat(slider.value) : 5;
-}
-
-function updateRefSummary(key) {
-    const summaryEl = document.getElementById(`${key}_summary`);
-    if (!summaryEl) return;
-    const field = referenceFields.find(f => f.key === key);
-    if (!field) return;
-
-    const score = getReferenceScore(key);
-    const parts = [`${score.toFixed(1)} / 8`];
-
-    const chipSpec = evaluationOptions[key];
-    if (chipSpec) {
-        const chipValues = [];
-        Object.keys(chipSpec).forEach(subKey => {
-            const v = readChipGroup(`${key}_${subKey}`);
-            if (Array.isArray(v)) chipValues.push(...v);
-            else if (v) chipValues.push(v);
-        });
-        if (chipValues.length > 0) {
-            const preview = chipValues.slice(0, 3).join(', ')
-                + (chipValues.length > 3 ? `…(+${chipValues.length - 3})` : '');
-            parts.push(preview);
-        }
-    }
-    if (field.hasFlavorWheel) {
-        const selected = getSelectedFlavorNames(`${key}_flavorList`);
-        if (selected.length > 0) {
-            const preview = selected.slice(0, 2).join(', ') + (selected.length > 2 ? `…(+${selected.length - 2})` : '');
-            parts.push(preview);
-        }
-    }
-    summaryEl.textContent = parts.join(' | ');
-}
-
-function updateObservationSummary(key) {
-    const summaryEl = document.getElementById(`${key}_summary`);
-    if (!summaryEl) return;
-    const chipSpec = observationOptions[key];
-    const chipValues = [];
-    if (chipSpec) {
-        Object.keys(chipSpec).forEach(subKey => {
-            const v = readChipGroup(`${key}_${subKey}`);
-            if (Array.isArray(v)) chipValues.push(...v);
-            else if (v) chipValues.push(v);
-        });
-    }
-    const flavors = getSelectedFlavorNames(`${key}_flavorList`);
-    const all = [...chipValues, ...flavors];
-    summaryEl.textContent = all.length === 0
-        ? ''
-        : all.slice(0, 3).join(', ') + (all.length > 3 ? `…(+${all.length - 3})` : '');
-}
-
-function getSelectedFlavorNames(containerId) {
-    return Array.from(document.querySelectorAll(`#${containerId} .flavor-tag.selected`))
-        .map(t => t.dataset.flavorName || t.innerText);
-}
 function getSelectedFlavorIds(containerId) {
     return Array.from(document.querySelectorAll(`#${containerId} .flavor-tag.selected`))
         .map(t => t.dataset.flavorId);
@@ -4786,11 +4806,6 @@ function bindFormHandlers({ onSubmit = submitForm, onDelete = deleteCurrentRecor
         });
     }
 
-    const defectsEl = document.getElementById('f-defects');
-    const notesEl = document.getElementById('f-notes');
-    if (defectsEl) defectsEl.addEventListener('input', updateDefectsSummary);
-    if (notesEl) notesEl.addEventListener('input', updateDefectsSummary);
-
     // Scope notes-toggle delegation to the form so the listener is GC'd
     // when the form is replaced on navigation.
     form.addEventListener('click', e => {
@@ -4878,16 +4893,17 @@ function brewPlanOptionMarkup(p) {
 async function openBrewPlanPicker() {
     const opener = document.activeElement;
     let mine = [];
-    let loadError = '';
+    let loadError = false;
     try {
         mine = (await api.listBrewPlans()) || [];
     } catch (e) {
-        loadError = e.message || String(e);
+        console.error(e);
+        loadError = true;
     }
     if (!state.currentForm) return; // 讀取中已離開表單
     const plans = [...mine, ...BUILTIN_BREW_PLANS];
     const mineBody = loadError
-        ? `<p class="bp-empty">讀不到我的計劃：${escapeHtml(loadError)}</p>`
+        ? '<p class="bp-empty">讀不到我的計劃，請再試一次。</p>'
         : mine.length ? mine.map(brewPlanOptionMarkup).join('') : '<p class="bp-empty">還沒有自己的計劃。</p>';
 
     const backdrop = document.createElement('div');
@@ -4933,52 +4949,11 @@ async function openBrewPlanPicker() {
     backdrop.querySelector('.brew-plan-option')?.focus();
 }
 
-function buildEvaluationPayload() {
-    const payload = {
-        coe_total: coeState.coeTotal,
-        coe_tier_id: coeState.selectedTierId,
-        evaluations: {},
-        observation: {},
-    };
-    referenceFields.forEach(f => {
-        const entry = {
-            score: getReferenceScore(f.key),
-            notes: document.getElementById(`${f.key}_notes`)?.value || '',
-        };
-        const chipSpec = evaluationOptions[f.key];
-        if (chipSpec) {
-            Object.keys(chipSpec).forEach(subKey => {
-                entry[subKey] = readChipGroup(`${f.key}_${subKey}`);
-            });
-        }
-        if (f.hasFlavorWheel) entry.flavors = getSelectedFlavorIds(`${f.key}_flavorList`);
-        payload.evaluations[f.key] = entry;
-    });
-    observationFields.forEach(f => {
-        const entry = { notes: document.getElementById(`${f.key}_notes`)?.value || '' };
-        if (f.key === 'aroma') {
-            entry.dryAroma = document.getElementById(`${f.key}_dryAroma`)?.value || '';
-            entry.wetAroma = document.getElementById(`${f.key}_wetAroma`)?.value || '';
-        }
-        const chipSpec = observationOptions[f.key];
-        if (chipSpec) {
-            Object.keys(chipSpec).forEach(subKey => {
-                entry[subKey] = readChipGroup(`${f.key}_${subKey}`);
-            });
-        }
-        if (f.hasFlavorWheel) entry.flavors = getSelectedFlavorIds(`${f.key}_flavorList`);
-        payload.observation[f.key] = entry;
-    });
-    return payload;
-}
-
 function buildFormPayload(mode) {
     const shopId = document.getElementById('f-shop').value || null;
-    const defects = document.getElementById('f-defects').value;
-    const defectsTags = readChipGroup('defects_tags') || [];
     const notes = document.getElementById('f-notes').value;
 
-    const ev = buildEvaluationPayload();
+    const ev = buildAdjustmentPayload();
 
     if (mode === 'cupping') {
         const beanName = document.getElementById('f-cupping-bean').value.trim() || null;
@@ -5006,10 +4981,8 @@ function buildFormPayload(mode) {
                 ratio: null,
                 extraction_time: null,
             }),
-            defects: defects || null,
-            defects_tags: defectsTags,
             notes: notes || null,
-            schema_version: 3,
+            schema_version: ADJUSTMENT_SCHEMA.cupping,
             ...ev,
         };
     }
@@ -5026,10 +4999,8 @@ function buildFormPayload(mode) {
         bean_type: getBeanType('tasting') || null,
         // v5 起店家體驗（環境/設施/風格/材質/服務/餐點/飲料）不再存在品鑑記錄裡，
         // 改存到 coffee.shop_notes（每人每店一筆）。
-        defects: defects || null,
-        defects_tags: defectsTags,
         notes: notes || null,
-        schema_version: 5,
+        schema_version: ADJUSTMENT_SCHEMA.tasting,
         ...ev,
     };
 }
@@ -5039,7 +5010,15 @@ async function submitForm() {
     const form = state.currentForm;
     const { mode, recordId } = form;
 
-    // Bean type must be validated first — bean-name inputs are now hidden
+    // 8 項都要判斷過才能存（#169）：沖煮、品鑑不會存出未評分的紀錄。
+    const pending = adjustmentFields.find(f => typeof adjustState.values[f.key] !== 'number');
+    if (pending) {
+        document.querySelector(`.adjust-item[data-adjust-key="${pending.key}"] .adjust-value`)?.focus();
+        showToast('尚未填完：8 項評分都要判斷');
+        return;
+    }
+
+    // Bean type must be validated next — bean-name inputs are now hidden
     // until a type is chosen, so focusing them before that would be confusing.
     if (!getBeanType(mode)) {
         const firstChip = document.querySelector(
@@ -5078,8 +5057,12 @@ async function submitForm() {
         }
     }
 
-    const saveBtn = document.getElementById('f-save');
-    saveBtn.disabled = true;
+    // 電腦版還有分數面板裡的儲存鈕：全部停用，連按或按 Enter 才不會送出第二筆。
+    const saveBtns = [...document.querySelectorAll('.record-form button[type="submit"]')];
+    saveBtns.forEach(b => { b.disabled = true; });
+    // 存檔中離開不再問（送出的就是畫面上的內容）；存失敗而人還在 → 裝回去。
+    const leaveGuard = formLeaveGuard;
+    formLeaveGuard = null;
     // 存檔期間使用者可能已離開：店家筆記送出前先快照，回來後不管還在不在都用快照存；
     // 也不把人從別頁拉回記錄頁。
     const stillHere = () => state.currentForm === form;
@@ -5104,10 +5087,10 @@ async function submitForm() {
             return;
         }
     } catch (e) {
-        console.error(e);
-        showErrorToast('儲存失敗：' + (e.message || e));
+        showFailureToast('儲存', e);
+        if (stillHere()) formLeaveGuard = leaveGuard;
     } finally {
-        saveBtn.disabled = false;
+        saveBtns.forEach(b => { b.disabled = false; });
     }
 }
 
@@ -5131,7 +5114,7 @@ async function deleteCurrentRecord() {
         showToast('✓ 已刪除');
         navigate('/records');
     } catch (e) {
-        showErrorToast('刪除失敗：' + (e.message || e));
+        showFailureToast('刪除', e);
     }
 }
 
@@ -5145,10 +5128,8 @@ function applyRecordToForm(mode, r) {
     refreshImportBeanForShop(mode, shopSel.value);
 
     // common fields
-    document.getElementById('f-defects').value = r.defects || '';
     document.getElementById('f-notes').value = r.notes || '';
     if (r.notes) expandNotesSlot('f-notes', { focus: false });
-    updateDefectsSummary();
 
     if (mode === 'cupping') {
         document.getElementById('f-cupping-bean').value = r.bean_name || '';
@@ -5190,70 +5171,7 @@ function applyRecordToForm(mode, r) {
         refreshFormShopNote(shopSel.value);
     }
 
-    // CoE
-    coeState.coeTotal = typeof r.coe_total === 'number' ? r.coe_total : 82;
-    coeState.selectedTierId = r.coe_tier_id || tierFromScore(coeState.coeTotal).id;
-    renderTierMedals();
-    renderScoreChips(tierById(coeState.selectedTierId));
-    refreshTotalDisplay();
-
-    applyEvaluationsToForm(r);
-}
-
-// 把 evaluations / observation / defects_tags 套進評分 accordion。缺的欄位一律重設成
-// 預設值（分數 5、筆記清空、chip 全不選、風味清空）：杯測場次切換分頁時同一組 DOM
-// 要換成另一杯的內容，不能留著上一杯的值。
-function applyEvaluationsToForm(r) {
-    referenceFields.forEach(f => {
-        const data = r.evaluations?.[f.key] || {};
-        setReferenceScore(f.key, typeof data.score === 'number' ? data.score : 5);
-        const notesEl = document.getElementById(`${f.key}_notes`);
-        if (notesEl) {
-            notesEl.value = data.notes || '';
-            syncNotesSlot(`${f.key}_notes`, data.notes);
-        }
-        const chipSpec = evaluationOptions[f.key];
-        if (chipSpec) {
-            Object.keys(chipSpec).forEach(subKey => {
-                writeChipGroup(`${f.key}_${subKey}`, data[subKey]);
-            });
-        }
-        if (f.hasFlavorWheel) {
-            applyFlavorSelections(`${f.key}_flavorList`, Array.isArray(data.flavors) ? data.flavors : []);
-        }
-        updateRefSummary(f.key);
-    });
-
-    observationFields.forEach(f => {
-        const data = r.observation?.[f.key] || {};
-        const notesEl = document.getElementById(`${f.key}_notes`);
-        if (notesEl) {
-            notesEl.value = data.notes || '';
-            syncNotesSlot(`${f.key}_notes`, data.notes);
-        }
-        if (f.key === 'aroma') {
-            const dry = document.getElementById(`${f.key}_dryAroma`);
-            const wet = document.getElementById(`${f.key}_wetAroma`);
-            if (dry) dry.value = data.dryAroma || '';
-            if (wet) wet.value = data.wetAroma || '';
-        }
-        const chipSpec = observationOptions[f.key];
-        if (chipSpec) {
-            Object.keys(chipSpec).forEach(subKey => {
-                writeChipGroup(`${f.key}_${subKey}`, data[subKey]);
-            });
-        }
-        if (f.hasFlavorWheel) {
-            applyFlavorSelections(`${f.key}_flavorList`, Array.isArray(data.flavors) ? data.flavors : []);
-        }
-        updateObservationSummary(f.key);
-    });
-
-    // Defects chip
-    writeChipGroup('defects_tags', Array.isArray(r.defects_tags) ? r.defects_tags : []);
-    updateDefectsSummary();
-
-    updateEstimatedTotalDisplay();
+    applyAdjustmentsToForm(mode, r);
 }
 
 async function loadRecordIntoForm(mode, recordId) {
@@ -5267,15 +5185,14 @@ async function loadRecordIntoForm(mode, recordId) {
 
         applyRecordToForm(mode, r);
     } catch (e) {
-        console.error(e);
-        showErrorToast('讀取失敗：' + (e.message || e));
+        showFailureToast('讀取', e);
     }
 }
 
 // ─── View: 杯測場次 form ─────────────────────────────────────────────────────
 // 三個階段只往前走：setup（日期 + 杯數 + 編號）→ scoring（只評分）→ reveal（全部都能改）。
-// 一場多杯，但 DOM 裡同時只有「目前這一杯」的評分元件（#cup-editor：coeState 單例、accordion
-// 全域 id、initEvaluationAccordion 重複呼叫會疊 listener），其他杯存在 state.currentForm.cups。
+// 一場多杯，但 DOM 裡同時只有「目前這一杯」的評分元件（#cup-editor：adjustState 單例、
+// 全域 id、initAdjustmentWidget 重複呼叫會疊 listener），其他杯存在 state.currentForm.cups。
 // 杯的 code 由編號格子直接寫進 cups，不經過元件；其餘欄位在切換、存檔、暫存前一律先 syncActiveCup()。
 // 每杯只有 id + code + readCupFromForm() 的 key，絕不含 created_at / user_id / session_id / position。
 const SESSION_STAGES = {
@@ -5299,7 +5216,17 @@ function readCupFromForm() {
     const beanType = getBeanType('session');
     const isBlend = beanType === 'blend';
     const text = id => document.getElementById(id).value.trim() || null;
-    const ev = buildEvaluationPayload();
+    // 舊杯：評分欄位原樣寫回（唯讀，見 adjustState.legacyCup）；新杯：8 項調整分。
+    const legacy = adjustState.legacyCup;
+    const ev = legacy
+        ? {
+            coe_total: legacy.coe_total,
+            coe_tier_id: legacy.coe_tier_id ?? null,
+            evaluations: legacy.evaluations ?? {},
+            observation: legacy.observation ?? {},
+            schema_version: legacy.schema_version,
+        }
+        : { ...buildAdjustmentPayload(), schema_version: ADJUSTMENT_SCHEMA.session_cup };
     return {
         shop_id: document.getElementById('f-shop').value || null,
         bean_name: text('f-cup-bean'),
@@ -5312,10 +5239,7 @@ function readCupFromForm() {
         defects: document.getElementById('f-defects').value || null,
         defects_tags: readChipGroup('defects_tags') || [],
         notes: document.getElementById('f-notes').value || null,
-        schema_version: 1,
         ...ev,
-        // 只點了徽章、沒點分數 = 仍未評分，瀏覽過的等級不存。
-        coe_tier_id: ev.coe_total == null ? null : ev.coe_tier_id,
     };
 }
 
@@ -5342,16 +5266,12 @@ function writeCupToForm(c) {
     set('f-notes', c.notes);
     syncNotesSlot('f-notes', c.notes);
 
-    // coe_total null = 未評分
-    coeState.coeTotal = typeof c.coe_total === 'number' ? c.coe_total : null;
-    coeState.selectedTierId = c.coe_tier_id
-        || (coeState.coeTotal != null ? tierFromScore(coeState.coeTotal).id : null);
-    renderTierMedals();
-    renderScoreChips(tierById(coeState.selectedTierId));
-    refreshTotalDisplay();
-    updateCoeClearButton();
+    writeChipGroup('defects_tags', Array.isArray(c.defects_tags) ? c.defects_tags : []);
 
-    applyEvaluationsToForm(c);
+    // 8 項：沒判斷完 = 這一杯未評分。舊杯唯讀、顯示換算值（adjustState.legacyCup）。
+    adjustState.legacyCup = isLegacyCup(c) ? c : null;
+    applyAdjustmentsToForm('session_cup', c);
+    renderAdjustLegacy();
 }
 
 // 由後往前逐杯 write → sync：補齊 key 集合（批次 upsert 需要每杯 key 一致）並正規化
@@ -5370,20 +5290,6 @@ function normalizeCups() {
     if (keep !== 0) writeCupToForm(f.cups[keep]);
 }
 
-function updateCoeClearButton() {
-    const btn = document.getElementById('f-coe-clear');
-    if (btn) btn.hidden = coeState.coeTotal == null;
-}
-
-function clearCupScore() {
-    coeState.coeTotal = null;
-    coeState.selectedTierId = null;
-    renderTierMedals();
-    renderScoreChips(tierById(null));
-    refreshTotalDisplay();
-    updateCoeClearButton();
-}
-
 function switchCup(i) {
     const f = state.currentForm;
     if (i === f.activeIndex || !f.cups[i]) return;
@@ -5395,8 +5301,7 @@ function switchCup(i) {
 }
 
 function cupTier(c) {
-    if (c.coe_tier_id) return tierById(c.coe_tier_id);
-    return typeof c.coe_total === 'number' ? tierFromScore(c.coe_total) : null;
+    return scoreTier(c);
 }
 
 // ─── 杯數與編號格子（① 與 ③ 的場次卡共用） ───
@@ -5684,9 +5589,9 @@ function refreshSessionSummaries() {
     const score = document.getElementById('cup-score-summary');
     const cup = f.cups[f.activeIndex];
     if (score && cup) {
-        score.textContent = typeof cup.coe_total === 'number'
-            ? `評分 ${formatCupScore(cup)} ${cupTier(cup).medal}`
-            : '評分 未評分';
+        score.innerHTML = typeof cup.coe_total === 'number'
+            ? `評分 ${escapeHtml(formatCupScore(cup))} ${tierBadgeHtml(cupTier(cup), cupTier(cup).medal)}`
+            : `評分 ${tierBadgeHtml(null)}`;
     }
 }
 
@@ -5727,6 +5632,15 @@ function refreshSessionCups() {
 function bindSessionHandlers() {
     const form = document.querySelector('.session-form');
 
+    // 頂端的階段列本身是黏住的：分數列要黏在它下面，不然捲動時會被它蓋住（作者 2026-11-28）。
+    // 階段列的高度會變（杯號分頁、暫存時間），所以量實際高度寫進 --sticky-offset。
+    const stageBar = document.getElementById('session-stage-bar');
+    if (stageBar && 'ResizeObserver' in window) {
+        new ResizeObserver(() => {
+            form.style.setProperty('--sticky-offset', `${stageBar.offsetHeight}px`);
+        }).observe(stageBar);
+    }
+
     document.getElementById('f-code-style').addEventListener('change', e => onCodeStyleChange(e.target.value));
     document.getElementById('f-cup-count').addEventListener('change', async e => {
         const current = state.currentForm;
@@ -5756,25 +5670,34 @@ function bindSessionHandlers() {
             setCollapsed(name, !document.getElementById(`${name}-body`).hidden);
         });
     });
-    document.getElementById('f-coe-clear').addEventListener('click', clearCupScore);
+    document.getElementById('f-adjust-reset').addEventListener('click', resetAdjustments);
 
     // 任何輸入 / 點擊（分數、chip、風味輪…）後，同步目前這杯並更新分頁、杯卡與摘要。
     // 子元素上的 handler 先跑完才輪到這裡。
     const refresh = () => {
         syncActiveCup();
         refreshSessionCups();
-        updateCoeClearButton();
     };
     form.addEventListener('input', refresh);
     form.addEventListener('click', refresh);
 }
 
 function initSessionForm() {
-    initCoeWidget();
-    initEvaluationAccordion(); // 每次掛載只能呼叫一次（重複呼叫會疊 listener）
+    initAdjustmentWidget(); // 每次掛載只能呼叫一次（重複呼叫會疊 listener）
+    initCupDefects();
     renderProcessChips();
     bindFormHandlers({ onSubmit: submitSessionForm, onDelete: deleteCurrentSession });
     bindSessionHandlers();
+}
+
+// 杯測的瑕疵記錄（標籤、補充說明）與最終備註：和評分分開的一張卡。
+function initCupDefects() {
+    const box = document.getElementById('cupDefectsSection');
+    box.innerHTML = defectsBodyHtml('瑕疵');
+    box.addEventListener('click', e => {
+        const chip = e.target.closest('.chip[data-chip-value]');
+        if (chip) chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
+    });
 }
 
 // 把場次（來自 api）套進表單。
@@ -5870,8 +5793,7 @@ function autosaveSession({ keepalive = false } = {}) {
                 if (status) status.textContent = `已自動暫存 ${formatClockTime(new Date())}`;
             }
         } catch (e) {
-            console.error(e);
-            showErrorToast('暫存失敗：' + (e.message || e));
+            showFailureToast('暫存', e);
         } finally {
             if (form.pendingSnapshot === snap) form.pendingSnapshot = null;
         }
@@ -5920,7 +5842,7 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
             if (state.currentForm !== form) return;
             console.error(e);
             root.innerHTML = `<div class="empty-state error">
-                <i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}
+                <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
             </div>`;
             return;
         }
@@ -5995,8 +5917,7 @@ async function submitSessionForm() {
     } catch (e) {
         // 表單與記憶體都原封不動，直接再按一次儲存即可重試。
         form.closing = closingAfterFailure(e);
-        console.error(e);
-        showErrorToast('儲存失敗：' + (e.message || e));
+        showFailureToast('儲存', e);
     } finally {
         saveBtn.disabled = false;
     }
@@ -6020,7 +5941,7 @@ async function deleteCurrentSession() {
         navigate('/records');
     } catch (e) {
         form.closing = closingAfterFailure(e);
-        showErrorToast('刪除失敗：' + (e.message || e));
+        showFailureToast('刪除', e);
     }
 }
 
@@ -6032,7 +5953,7 @@ function renderCupRanking(cups) {
             <span class="cup-ranking-rank">${rank ?? '—'}</span>
             <span><span class="cup-code-badge">${escapeHtml(cup.code || `#${index + 1}`)}</span></span>
             <span class="cup-ranking-bean">${escapeHtml(cup.bean_name || '')}</span>
-            <span class="cup-ranking-score"${tier ? ` style="color:${tier.color}"` : ''}>${formatCupScore(cup)}</span>
+            <span class="cup-ranking-score${tier ? ` tier-badge ${tier.cssClass}` : ''}">${formatCupScore(cup)}</span>
         </div>`;
     });
     return `<div class="cup-ranking">${rows.join('')}</div>`;
@@ -6052,7 +5973,7 @@ async function viewSessionDetail(root, sessionId) {
         console.error(e);
         if (location.hash !== route) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}
+            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -6096,19 +6017,19 @@ function renderSessionDetail(s) {
 
 function renderSessionCupDetail(c) {
     const scored = typeof c.coe_total === 'number';
-    const tier = c.coe_tier_id ? tierById(c.coe_tier_id) : (scored ? tierFromScore(c.coe_total) : null);
+    const tier = scoreTier(c);
     const shop = shopName(c.shop_id);
     const shopLinkable = !!(c.shop_id && state.shops.find(x => x.id === c.shop_id));
     const rows = beanInfoRows(c);
     return `
-        <div class="card">
+        <div class="card session-cup">
             <div class="card-body">
                 <div class="session-cup-head">
                     <span class="cup-code-badge">${escapeHtml(c.code)}</span>
                     <span class="session-cup-title">${escapeHtml(c.bean_name || '(未填豆名)')}</span>
                     ${scored
-                        ? `<span class="session-cup-score"${tier ? ` style="color:${tier.color}"` : ''}>${c.coe_total.toFixed(1)}${tier ? ` [ ${escapeHtml(tier.badgeName)} ]` : ''}</span>`
-                        : '<span class="text-muted">未評分</span>'}
+                        ? `<span class="session-cup-score">${c.coe_total.toFixed(1)}${tier ? ` ${tierBadgeHtml(tier, null, { tint: true })}` : ''}</span>`
+                        : tierBadgeHtml(null)}
                 </div>
                 ${shop ? `<div class="detail-meta">${shopLinkable
                     ? `<a class="detail-meta-shop" href="#/shops/${c.shop_id}"><i class="bi bi-shop"></i>${escapeHtml(shop)}</a>`
@@ -6116,9 +6037,7 @@ function renderSessionCupDetail(c) {
                 ${rows.length ? `<dl class="detail-list">
                     ${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
                 </dl>` : ''}
-                ${renderEstimatedTotalBlock(c)}
-                ${renderDetailObservations(c)}
-                ${renderDetailReferences(c)}
+                ${renderDetailAdjustments('session_cup', c)}
                 ${renderDetailDefectsNotes(c)}
             </div>
         </div>`;
@@ -6154,14 +6073,14 @@ function isShopDataStale(shop, now = Date.now()) {
 
 // 純資料層：抓 Google → 寫 DB → 回傳更新後的 shop。不碰任何 UI，失敗就 throw。
 async function fetchShopFromGoogle(shop) {
-    if (!shop.google_place_id) throw new Error('此店家沒有綁定 Google 地點');
+    if (!shop.google_place_id) throw Object.assign(new Error('no place id'), { userMessage: '此店家沒有綁定 Google 地點' });
     const place = await placesDetails(shop.google_place_id);
-    if (!place) throw new Error('Google 查無此地點');
+    if (!place) throw Object.assign(new Error('place not found'), { userMessage: 'Google 查無此地點' });
 
     // place_id 退役時 Google 會回一個不同的 id。DB trigger 凍結 google_place_id，
     // 所以這裡不能自動改寫 —— 那等於允許偷換店家。只回報，讓人決定。
     if (place.id && place.id !== shop.google_place_id) {
-        throw new Error('這個 Google 地點已被取代，需要重新綁定');
+        throw Object.assign(new Error('place superseded'), { userMessage: '這個 Google 地點已被取代，需要重新綁定' });
     }
 
     // 刻意不送 google_place_id：店家身分不可變（DB trigger 也擋）。
@@ -6191,7 +6110,7 @@ async function resyncShopFromGoogle(shop, btn) {
             btn.disabled = false;
             btn.innerHTML = restore;
         }
-        showErrorToast('同步失敗：' + (err.message || err));
+        showFailureToast('同步', err);
     }
 }
 
@@ -6303,8 +6222,9 @@ async function viewShopsList(root) {
             renderGrid(filtered, stats);
         });
     } catch (e) {
+        console.error(e);
         grid.innerHTML =
-            `<div class="empty-state error"><i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}</div>`;
+            `<div class="empty-state error"><i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次</div>`;
     }
 }
 
@@ -6394,7 +6314,7 @@ function renderShopSummaryCard(summary) {
                     </div>
                     <div class="shop-summary-stat">
                         <span class="shop-summary-stat-num">${avgScore != null ? avgScore.toFixed(1) : '—'}</span>
-                        <span class="shop-summary-stat-label">平均 CoE 總分</span>
+                        <span class="shop-summary-stat-label">平均分數</span>
                     </div>
                     <div class="shop-summary-stat">
                         <span class="shop-summary-stat-num">${lastDate ? escapeHtml(fmtDate(lastDate)) : '—'}</span>
@@ -6526,7 +6446,7 @@ function mountShopNoteCard(host, shopId, note) {
                 mountShopNoteCard(host, shopId, saved);
             } catch (e) {
                 saveBtn.disabled = false;
-                showErrorToast('儲存失敗：' + (e.message || e));
+                showFailureToast('儲存', e);
             }
         });
     });
@@ -6633,13 +6553,14 @@ async function viewShopDetail(root, shopId) {
                 if (e.code === '23503') {
                     showErrorToast('這家店還有其他人的記錄連著，無法刪除');
                 } else {
-                    showErrorToast('刪除失敗：' + (e.message || e));
+                    showFailureToast('刪除', e);
                 }
             }
         });
     } catch (e) {
+        console.error(e);
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗：${escapeHtml(e.message || String(e))}
+            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -6668,7 +6589,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     await initAuth();
     authBootstrapped = true;
     // 在 auth 就緒後才掛 hashchange，避免 bootstrap 期間的 hash 設定觸發一次半成品 render。
-    window.addEventListener('hashchange', renderRoute);
+    window.addEventListener('hashchange', onHashChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onLeaveLinkClick, true);
     // iOS 可能直接關掉背景的 PWA：切到背景時先把 ② 評分到一半的內容暫存起來。
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') autosaveSession({ keepalive: true });
