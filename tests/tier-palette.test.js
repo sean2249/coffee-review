@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadApp } from './load-app.js';
+import { newEvaluations } from './fixtures/rows.js';
 
 // 等級（徽章）顏色只有一個來源：styles.css 的 --t1-bg … --t7-bg，經由「.t-<id> → --tier-bg /
 // --tier-fg」這一張對照表給所有元件用。JS 只給 tier.cssClass，不帶顏色。曾經分數面板和
@@ -110,8 +111,10 @@ describe('顯示等級的地方都掛 cssClass', () => {
 
     function scoreBarFor(flavor) {
         doc.body.insertAdjacentHTML('beforeend', '<div id="scoreBar"></div>');
-        win.eval(`adjustmentFields.forEach(f => { adjustState.values[f.key] = 0; });
-            adjustState.values.flavor = ${flavor}; renderScoreBar();`);
+        win.initAdjustmentWidget('cupping');
+        win.loadScoring({ schema_version: 4, evaluations: newEvaluations({
+            aroma: 0, flavor, cleanness: 0, acidity: 0, sweetness: 0, mouthfeel: 0, aftertaste: 0, balance: 0,
+        }) });
         const bar = doc.getElementById('scoreBar');
         const out = { cls: [...bar.classList], style: bar.getAttribute('style') || '', ring: bar.querySelector('.score-ring-text').textContent };
         bar.remove();
