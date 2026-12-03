@@ -3830,6 +3830,102 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
     searchEl.focus();
 }
 
+// ─── 評分的規則（#189） ──────────────────────────────────────────────────────
+// 一份「評分」= 一筆沖煮 / 品鑑或杯測一杯的 8 項，不碰畫面：
+//   { mode, legacyCup, items: { [key]: { score, notes, flavors?, …標籤 } } }
+// items 的形狀與 key 順序就是存下來的 evaluations。legacyCup：舊杯的原始資料列，其他是 null。
+// 舊杯唯讀：items 只是換算後給人看的，存檔時評分欄位照 legacyCup 原樣寫回（#183）。
+
+// 剛在表單新增、還沒存過的杯沒有 schema_version，不算舊杯。
+function isLegacyCup(c) {
+    return typeof c?.schema_version === 'number' && c.schema_version < ADJUSTMENT_SCHEMA.session_cup;
+}
+
+// 每一項展開後的描述標籤：沿用 #169 之前的選項（香氣用 observationOptions），只做記錄、不影響分數。
+function adjustChipSpec(key) {
+    return key === 'aroma' ? observationOptions.aroma : evaluationOptions[key];
+}
+
+// 標籤照選項的順序、只留清單裡有的。容忍舊資料型別不一致（多選存成字串、單選存成陣列）。
+function normalizeChipValue({ type, options }, value) {
+    if (type !== 'multi') {
+        const v = Array.isArray(value) ? value[0] : value;
+        return options.includes(v) ? v : '';
+    }
+    const picked = Array.isArray(value) ? value : [value];
+    return options.filter(o => picked.includes(o));
+}
+
+// 風味 id 照風味輪畫出來的順序（先全部第一層，再逐類第二、三層），不重複、只留風味輪上有的。
+function normalizeFlavorIds(containerId, ids) {
+    const slug = s => s.replace(/[/\s]/g, '');
+    const l1Id = l1 => `${containerId}__l1-${l1.id}`;
+    const l2Id = (l1, l2) => `${l1Id(l1)}__l2-${typeof l2 === 'string' ? slug(l2) : l2.id}`;
+    const order = flavors.map(l1Id);
+    flavors.forEach(l1 => {
+        (l1.sub || []).forEach(l2 => order.push(l2Id(l1, l2)));
+        // 字串的第二層沒有第三層（字串自己有 .sub 這個內建方法，不能直接讀）。
+        (l1.sub || []).filter(l2 => typeof l2 !== 'string').forEach(l2 => {
+            (l2.sub || []).forEach(l3 => order.push(`${l2Id(l1, l2)}__l3-${slug(l3)}`));
+        });
+    });
+    const picked = new Set(ids);
+    return order.filter(id => picked.has(id));
+}
+
+// 資料列 → 評分。不給 row = 全新的一份（8 項都未判斷）。
+function readScoring(mode, row = null) {
+    const legacy = !isAdjustmentRecord(mode, row);
+    const values = recordAdjustments(mode, row);
+    const items = {};
+    adjustmentFields.forEach(f => {
+        // 舊紀錄的香氣記在 observation。
+        const data = (legacy && f.key === 'aroma' ? row?.observation?.aroma : row?.evaluations?.[f.key]) || {};
+        const item = { score: values[f.key], notes: String(data.notes || '').replace(/\r\n?/g, '\n') };
+        if (f.hasFlavorWheel) {
+            item.flavors = normalizeFlavorIds(`${f.key}_flavorList`, Array.isArray(data.flavors) ? data.flavors : []);
+        }
+        Object.entries(adjustChipSpec(f.key) || {}).forEach(([sub, spec]) => {
+            item[sub] = normalizeChipValue(spec, data[sub]);
+        });
+        items[f.key] = item;
+    });
+    return { mode, legacyCup: mode === 'session_cup' && isLegacyCup(row) ? row : null, items };
+}
+
+// 分數；未評分是 null。舊杯用當時的分數。
+function scoringTotal(s) {
+    if (s.legacyCup) return s.legacyCup.coe_total ?? null;
+    return scoreFromAdjustments(Object.fromEntries(Object.entries(s.items).map(([k, item]) => [k, item.score])));
+}
+
+// 還沒判斷的項目（key，照畫面順序）。
+function scoringPending(s) {
+    return adjustmentFields.map(f => f.key).filter(key => typeof s.items[key].score !== 'number');
+}
+
+// 評分 → 要存的欄位。回傳的是複本：之後再改評分，不會動到已經拿去存的那一份。
+function writeScoring(s) {
+    const old = s.legacyCup;
+    if (old) {
+        return {
+            coe_total: old.coe_total,
+            coe_tier_id: old.coe_tier_id ?? null,
+            evaluations: old.evaluations ?? {},
+            observation: old.observation ?? {},
+            schema_version: old.schema_version,
+        };
+    }
+    const score = scoringTotal(s);
+    return {
+        coe_total: score,
+        coe_tier_id: score == null ? null : tierFromScore(score).id,
+        evaluations: JSON.parse(JSON.stringify(s.items)),
+        observation: {},
+        schema_version: ADJUSTMENT_SCHEMA[s.mode],
+    };
+}
+
 // ─── 調整分元件（沖煮 / 品鑑，#169） ─────────────────────────────────────────
 // #tpl-form 每次掛載呼叫一次 initAdjustmentWidget。8 項的值在 adjustState.values
 // （null = 未判斷），筆記與風味輪（只有香氣、風味）收在各列的展開區；最終備註
@@ -3837,11 +3933,6 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
 // legacyCup：杯測裡正在看的舊杯（改版前存的，不論當時有沒有評分）。評分唯讀、分數用它當時的
 // （沒評過就維持未評分），存檔時評分欄位原樣寫回；按「重新評分」才清掉、改用新制（#183）。
 const adjustState = { values: {}, legacyCup: null };
-
-// 剛在表單新增、還沒存過的杯沒有 schema_version，不算舊杯。
-function isLegacyCup(c) {
-    return typeof c?.schema_version === 'number' && c.schema_version < ADJUSTMENT_SCHEMA.session_cup;
-}
 
 // 舊杯的提示列：顯示保留的原分數，提供「重新評分」。
 function renderAdjustLegacy() {
@@ -3870,11 +3961,6 @@ function resetAdjustments() {
     });
     renderAdjustLegacy();
     renderScoreBar();
-}
-
-// 每一項展開後的描述標籤：沿用 #169 之前的選項（香氣用 observationOptions），只做記錄、不影響分數。
-function adjustChipSpec(key) {
-    return key === 'aroma' ? observationOptions.aroma : evaluationOptions[key];
 }
 
 function adjustRowHtml(f) {
