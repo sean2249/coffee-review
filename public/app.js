@@ -3926,7 +3926,7 @@ function writeScoring(s) {
     };
 }
 
-// ─── 調整分元件（沖煮 / 品鑑，#169） ─────────────────────────────────────────
+// ─── 調整分元件（#169、#189） ─────────────────────────────────────────
 // 沖煮 / 品鑑 / 杯測共用的評分畫面，每次掛載呼叫一次 initAdjustmentWidget(mode)。之後只有
 // loadScoring（放入一筆資料）和 currentScoring（取出要存的欄位）。畫面只顯示 adjustState.scoring：
 // 操作先改它再畫，存檔不從畫面撈。
@@ -5174,7 +5174,7 @@ async function loadRecordIntoForm(mode, recordId) {
 
 // ─── View: 杯測場次 form ─────────────────────────────────────────────────────
 // 三個階段只往前走：setup（日期 + 杯數 + 編號）→ scoring（只評分）→ reveal（全部都能改）。
-// 一場多杯，但 DOM 裡同時只有「目前這一杯」的評分元件（#cup-editor：adjustState 單例、
+// 一場多杯，但 DOM 裡同時只有「目前這一杯」的評分元件（#cup-editor：評分只有一份、
 // 全域 id、initAdjustmentWidget 重複呼叫會疊 listener），其他杯存在 state.currentForm.cups。
 // 杯的 code 由編號格子直接寫進 cups，不經過元件；其餘欄位在切換、存檔、暫存前一律先 syncActiveCup()。
 // 每杯只有 id + code + readCupFromForm() 的 key，絕不含 created_at / user_id / session_id / position。

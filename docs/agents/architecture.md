@@ -66,6 +66,14 @@ serve the other.
   tasting 6, session_cup 2). Each row's expanded area carries the pre-#169 descriptive chips
   (`adjustChipSpec`: `evaluationOptions[key]`, aroma → `observationOptions.aroma`; no
   `overall`), record-only, never part of the score. Notes sit collapsed behind 「加上備註」.
+- **One scoring module** (#189). A cup's 8 items (scores, notes, chips, flavors) live in one
+  variable, `adjustState.scoring`; the page only shows it and a save never reads them from the
+  DOM. Rules that touch no DOM: `readScoring` (row → scoring), `writeScoring` (scoring → saved
+  fields, a copy), `scoringTotal`, `scoringPending`. Widget: `initAdjustmentWidget(mode)` once
+  per mount, then `loadScoring(row)`, `currentScoring()` and `pendingAdjustments()`. Forms use
+  only the widget functions, never `adjustState`. Saved order is fixed: chips follow their
+  options, flavors follow the wheel (`normalizeFlavorIds`), and values no longer on either list
+  are dropped on save. `tests/scoring-save.test.js` locks the saved JSON.
 - **Old records and old cups keep their entered `coe_total`** (stats mix old and new on
   purpose). Their 4–8 reference scores are converted **at display time** by
   `recordAdjustments` (old − 5, anything below 0 → −1, aroma 0, `overall` dropped); the DB is
@@ -90,7 +98,7 @@ serve the other.
 uses the same adjustment widget (`initAdjustmentWidget`, #183), plus its own 瑕疵與備註 card
 (`initCupDefects`). Only **one cup's widgets are in the DOM at a time**. The other cups
 live in `state.currentForm.cups`; call `syncActiveCup()` before reading `cups` (switch /
-save / overview). `writeCupToForm` must *reset* every widget (`applyAdjustmentsToForm`
+save / overview). `writeCupToForm` must *reset* every widget (`loadScoring`
 resets missing keys to 未判斷, empty notes, no chips or flavors). Every cup holds exactly
 `id` + `readCupFromForm()` keys: never `created_at`, `user_id`, `session_id` or `position`.
 The bulk upsert needs identical key sets. `initAdjustmentWidget` runs once per mount (a
@@ -105,7 +113,7 @@ Tests build cups with `tests/fixtures/rows.js` (`newCup`, `oldCup`), shaped like
 the API returns, so old-cup rules are tested against what the old form really saved.
 
 **Old cups are read-only** (#183, author 2026-11-28). A saved cup with a numeric
-`schema_version` below `ADJUSTMENT_SCHEMA.session_cup` is `adjustState.legacyCup`, scored
+`schema_version` below `ADJUSTMENT_SCHEMA.session_cup` is an old cup (`readScoring` sets `legacyCup`), scored
 or not (a cup added in the form has no `schema_version` yet). Its 8
 items show the converted values with the buttons disabled and the rows' expand buttons
 hidden, the score bar shows its stored score, and `readCupFromForm` writes its scoring
@@ -117,7 +125,7 @@ scores every time (default 5), so an old cup with no `coe_total` and every refer
 was never scored: `recordAdjustments('session_cup', …)` shows its 8 items as 未判斷, not
 as eight 0s (整體 is ignored here, it is not one of the 8). One with no `coe_total` but
 changed references shows them converted; it stays 未評分 either way (the score only ever
-comes from `coe_total`). `initAdjustmentWidget` clears `legacyCup`, so it never carries
+comes from `coe_total`). `initAdjustmentWidget` starts a fresh scoring, so `legacyCup` never carries
 into the next form.
 
 **Session save**: `PUT /api/sessions/:id` serves both create and edit with
