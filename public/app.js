@@ -3229,7 +3229,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     state.currentForm = form;
 
     setFormMode(mode);
-    initAdjustmentWidget();
+    initAdjustmentWidget(mode);
     bindFormHandlers();
 
     await refreshShopsCache();
@@ -3921,24 +3921,113 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
     searchEl.focus();
 }
 
-// ─── 調整分元件（沖煮 / 品鑑，#169） ─────────────────────────────────────────
-// #tpl-form 每次掛載呼叫一次 initAdjustmentWidget。8 項的值在 adjustState.values
-// （null = 未判斷），筆記與風味輪（只有香氣、風味）收在各列的展開區；最終備註
-// 在下面另一張卡。沖煮 / 品鑑不再記負面風味（舊紀錄的照樣顯示）。杯測場次不用這套。
-// legacyCup：杯測裡正在看的舊杯（改版前存的，不論當時有沒有評分）。評分唯讀、分數用它當時的
-// （沒評過就維持未評分），存檔時評分欄位原樣寫回；按「重新評分」才清掉、改用新制（#183）。
-const adjustState = { values: {}, legacyCup: null };
+// ─── 評分的規則（#189） ──────────────────────────────────────────────────────
+// 一份「評分」= 一筆沖煮 / 品鑑或杯測一杯的 8 項，不碰畫面：
+//   { mode, legacyCup, items: { [key]: { score, notes, flavors?, …標籤 } } }
+// items 的形狀與 key 順序就是存下來的 evaluations。legacyCup：舊杯的原始資料列，其他是 null。
+// 舊杯唯讀：items 只是換算後給人看的，存檔時評分欄位照 legacyCup 原樣寫回（#183）。
 
 // 剛在表單新增、還沒存過的杯沒有 schema_version，不算舊杯。
 function isLegacyCup(c) {
     return typeof c?.schema_version === 'number' && c.schema_version < ADJUSTMENT_SCHEMA.session_cup;
 }
 
+// 每一項展開後的描述標籤：沿用 #169 之前的選項（香氣用 observationOptions），只做記錄、不影響分數。
+function adjustChipSpec(key) {
+    return key === 'aroma' ? observationOptions.aroma : evaluationOptions[key];
+}
+
+// 標籤照選項的順序、只留清單裡有的。容忍舊資料型別不一致（多選存成字串、單選存成陣列）。
+function normalizeChipValue({ type, options }, value) {
+    if (type !== 'multi') {
+        const v = Array.isArray(value) ? value[0] : value;
+        return options.includes(v) ? v : '';
+    }
+    const picked = Array.isArray(value) ? value : [value];
+    return options.filter(o => picked.includes(o));
+}
+
+// 風味 id 照風味輪畫出來的順序（先全部第一層，再逐類第二、三層），不重複、只留風味輪上有的。
+function normalizeFlavorIds(containerId, ids) {
+    const slug = s => s.replace(/[/\s]/g, '');
+    const l1Id = l1 => `${containerId}__l1-${l1.id}`;
+    const l2Id = (l1, l2) => `${l1Id(l1)}__l2-${typeof l2 === 'string' ? slug(l2) : l2.id}`;
+    const order = flavors.map(l1Id);
+    flavors.forEach(l1 => {
+        (l1.sub || []).forEach(l2 => order.push(l2Id(l1, l2)));
+        // 字串的第二層沒有第三層（字串自己有 .sub 這個內建方法，不能直接讀）。
+        (l1.sub || []).filter(l2 => typeof l2 !== 'string').forEach(l2 => {
+            (l2.sub || []).forEach(l3 => order.push(`${l2Id(l1, l2)}__l3-${slug(l3)}`));
+        });
+    });
+    const picked = new Set(ids);
+    return order.filter(id => picked.has(id));
+}
+
+// 資料列 → 評分。不給 row = 全新的一份（8 項都未判斷）。
+function readScoring(mode, row = null) {
+    const legacy = !isAdjustmentRecord(mode, row);
+    const values = recordAdjustments(mode, row);
+    const items = {};
+    adjustmentFields.forEach(f => {
+        // 舊紀錄的香氣記在 observation。
+        const data = (legacy && f.key === 'aroma' ? row?.observation?.aroma : row?.evaluations?.[f.key]) || {};
+        const item = { score: values[f.key], notes: String(data.notes || '').replace(/\r\n?/g, '\n') };
+        if (f.hasFlavorWheel) {
+            item.flavors = normalizeFlavorIds(`${f.key}_flavorList`, Array.isArray(data.flavors) ? data.flavors : []);
+        }
+        Object.entries(adjustChipSpec(f.key) || {}).forEach(([sub, spec]) => {
+            item[sub] = normalizeChipValue(spec, data[sub]);
+        });
+        items[f.key] = item;
+    });
+    return { mode, legacyCup: mode === 'session_cup' && isLegacyCup(row) ? row : null, items };
+}
+
+// 分數；未評分是 null。舊杯用當時的分數。
+function scoringTotal(s) {
+    if (s.legacyCup) return s.legacyCup.coe_total ?? null;
+    return scoreFromAdjustments(Object.fromEntries(Object.entries(s.items).map(([k, item]) => [k, item.score])));
+}
+
+// 還沒判斷的項目（key，照畫面順序）。
+function scoringPending(s) {
+    return adjustmentFields.map(f => f.key).filter(key => typeof s.items[key].score !== 'number');
+}
+
+// 評分 → 要存的欄位。回傳的是複本：之後再改評分，不會動到已經拿去存的那一份。
+function writeScoring(s) {
+    const old = s.legacyCup;
+    if (old) {
+        return {
+            coe_total: old.coe_total,
+            coe_tier_id: old.coe_tier_id ?? null,
+            evaluations: old.evaluations ?? {},
+            observation: old.observation ?? {},
+            schema_version: old.schema_version,
+        };
+    }
+    const score = scoringTotal(s);
+    return {
+        coe_total: score,
+        coe_tier_id: score == null ? null : tierFromScore(score).id,
+        evaluations: JSON.parse(JSON.stringify(s.items)),
+        observation: {},
+        schema_version: ADJUSTMENT_SCHEMA[s.mode],
+    };
+}
+
+// ─── 調整分元件（#169、#189） ─────────────────────────────────────────
+// 沖煮 / 品鑑 / 杯測共用的評分畫面，每次掛載呼叫一次 initAdjustmentWidget(mode)。之後只有
+// loadScoring（放入一筆資料）和 currentScoring（取出要存的欄位）。畫面只顯示 adjustState.scoring：
+// 操作先改它再畫，存檔不從畫面撈。
+const adjustState = { scoring: null };
+
 // 舊杯的提示列：顯示保留的原分數，提供「重新評分」。
 function renderAdjustLegacy() {
     const box = document.getElementById('adjustLegacy');
     if (!box) return;
-    const legacy = adjustState.legacyCup;
+    const legacy = adjustState.scoring.legacyCup;
     box.hidden = !legacy;
     if (legacy) {
         document.getElementById('adjustLegacyText').textContent = typeof legacy.coe_total === 'number'
@@ -3949,23 +4038,37 @@ function renderAdjustLegacy() {
 
 // 杯測舊杯的「重新評分」：8 項清成未判斷、筆記與標籤清空，這一杯改用新制。
 function resetAdjustments() {
-    adjustState.legacyCup = null;
+    loadScoring(null);
+}
+
+// 放入一筆資料列（null = 全新的一份），每個元件都重設成它的值。
+function loadScoring(row) {
+    adjustState.scoring = readScoring(adjustState.scoring.mode, row);
+    renderScoring();
+}
+
+// 取出要存的評分欄位（複本）。
+function currentScoring() {
+    return writeScoring(adjustState.scoring);
+}
+
+// 還沒判斷的項目（key）。
+function pendingAdjustments() {
+    return scoringPending(adjustState.scoring);
+}
+
+function renderScoring() {
     adjustmentFields.forEach(f => {
-        adjustState.values[f.key] = null;
+        const item = adjustState.scoring.items[f.key];
         const notesEl = document.getElementById(`${f.key}_notes`);
-        if (notesEl) notesEl.value = '';
-        syncNotesSlot(`${f.key}_notes`, '');
-        if (f.hasFlavorWheel) applyFlavorSelections(`${f.key}_flavorList`, []);
-        Object.keys(adjustChipSpec(f.key) || {}).forEach(sub => writeChipGroup(`${f.key}_${sub}`, []));
+        if (notesEl) notesEl.value = item.notes;
+        syncNotesSlot(`${f.key}_notes`, item.notes);
+        if (f.hasFlavorWheel) applyFlavorSelections(`${f.key}_flavorList`, item.flavors);
+        Object.keys(adjustChipSpec(f.key) || {}).forEach(sub => writeChipGroup(`${f.key}_${sub}`, item[sub]));
         renderAdjustRow(f.key);
     });
     renderAdjustLegacy();
     renderScoreBar();
-}
-
-// 每一項展開後的描述標籤：沿用 #169 之前的選項（香氣用 observationOptions），只做記錄、不影響分數。
-function adjustChipSpec(key) {
-    return key === 'aroma' ? observationOptions.aroma : evaluationOptions[key];
 }
 
 function adjustRowHtml(f) {
@@ -4001,18 +4104,21 @@ function adjustRowHtml(f) {
     </div>`;
 }
 
-function initAdjustmentWidget() {
+function initAdjustmentWidget(mode) {
+    adjustState.scoring = readScoring(mode); // 上一個表單的評分（含舊杯的唯讀）不會留下來
     const list = document.getElementById('adjustList');
     if (!list) return;
-    adjustState.values = Object.fromEntries(adjustmentFields.map(f => [f.key, null]));
-    adjustState.legacyCup = null; // 上一個表單（杯測的舊杯）留下的，不能帶進新表單
     list.innerHTML = adjustmentFields.map(adjustRowHtml).join('');
 
-    adjustmentFields.forEach(f => {
-        if (f.hasFlavorWheel) renderFlavorWheel(`${f.key}_flavorList`, () => updateAdjustSummary(f.key));
-        renderAdjustRow(f.key);
+    adjustmentFields.filter(f => f.hasFlavorWheel).forEach(f => {
+        const id = `${f.key}_flavorList`;
+        renderFlavorWheel(id, () => {
+            adjustState.scoring.items[f.key].flavors = normalizeFlavorIds(id, getSelectedFlavorIds(id));
+            updateAdjustSummary(f.key);
+        });
     });
-    renderScoreBar();
+    renderScoring();
+    document.getElementById('f-adjust-reset')?.addEventListener('click', resetAdjustments);
 
     list.addEventListener('click', e => {
         const item = e.target.closest('.adjust-item');
@@ -4020,17 +4126,13 @@ function initAdjustmentWidget() {
         const key = item.dataset.adjustKey;
         const chip = e.target.closest('.chip[data-chip-value]');
         if (chip) {
-            const group = chip.closest('.chip-group');
-            if (group.dataset.chipType === 'multi') {
-                chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
-            } else {
-                group.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b === chip)));
-            }
+            const name = chip.closest('.chip-group').dataset.chipName;
+            toggleAdjustChip(key, name.slice(key.length + 1), chip.dataset.chipValue);
             return;
         }
         const stepBtn = e.target.closest('[data-adjust]');
         if (stepBtn) {
-            setAdjustment(key, stepAdjustment(adjustState.values[key], stepBtn.dataset.adjust));
+            setAdjustment(key, stepAdjustment(adjustState.scoring.items[key].score, stepBtn.dataset.adjust));
             return;
         }
         const expand = e.target.closest('.adjust-expand');
@@ -4043,20 +4145,34 @@ function initAdjustmentWidget() {
     });
     list.addEventListener('input', e => {
         const key = e.target.closest('.adjust-item')?.dataset.adjustKey;
-        if (key) updateAdjustSummary(key);
+        if (!key || e.target.id !== `${key}_notes`) return;
+        adjustState.scoring.items[key].notes = e.target.value;
+        updateAdjustSummary(key);
     });
 }
 
 function setAdjustment(key, value) {
-    adjustState.values[key] = value;
+    adjustState.scoring.items[key].score = value;
     renderAdjustRow(key);
     renderScoreBar();
+}
+
+function toggleAdjustChip(key, sub, value) {
+    const spec = adjustChipSpec(key)[sub];
+    const item = adjustState.scoring.items[key];
+    if (spec.type === 'multi') {
+        const picked = item[sub].includes(value) ? item[sub].filter(v => v !== value) : [...item[sub], value];
+        item[sub] = normalizeChipValue(spec, picked);
+    } else {
+        item[sub] = value;
+    }
+    writeChipGroup(`${key}_${sub}`, item[sub]);
 }
 
 function renderAdjustRow(key) {
     const item = document.querySelector(`.adjust-item[data-adjust-key="${key}"]`);
     if (!item) return;
-    const value = adjustState.values[key];
+    const value = adjustState.scoring.items[key].score;
     const label = adjustmentFields.find(f => f.key === key).label;
     // 顏色用等級（adjustmentTier）；未判斷沒有等級 class，圓點空心。
     const tier = adjustmentTier(value);
@@ -4068,7 +4184,7 @@ function renderAdjustRow(key) {
     valueBtn.setAttribute('aria-label',
         `${label}：${value == null ? '未判斷' : formatAdjustment(value)}，點一下設為普通 0`);
     // 舊杯的評分唯讀：按鍵停用、展開區收起（筆記與標籤要按「重新評分」後才能改）。
-    const legacy = !!adjustState.legacyCup;
+    const legacy = !!adjustState.scoring.legacyCup;
     item.querySelectorAll('[data-adjust]').forEach(b => {
         b.disabled = legacy || (b.dataset.adjust === 'minus' && value === -1);
     });
@@ -4082,13 +4198,13 @@ function renderAdjustRow(key) {
 function updateAdjustSummary(key) {
     const el = document.getElementById(`${key}_adjSummary`);
     if (!el) return;
-    const field = adjustmentFields.find(f => f.key === key);
-    const ids = field.hasFlavorWheel ? getSelectedFlavorIds(`${key}_flavorList`) : [];
+    const item = adjustState.scoring.items[key];
+    const ids = item.flavors || [];
     const leaves = ids.filter(id => !ids.some(o => o !== id && o.startsWith(id + '__')));
     const dots = leaves.map(decodeFlavorMeta).filter(Boolean).slice(0, 6)
         .map(m => `<span class="adjust-flavor-dot" style="--ft-color:${m.color}" title="${escapeHtml(m.name)}"></span>`)
         .join('');
-    const hasNotes = !!document.getElementById(`${key}_notes`)?.value.trim();
+    const hasNotes = !!item.notes.trim();
     el.innerHTML = dots + (hasNotes ? '<i class="bi bi-journal-text adjust-note-icon" aria-label="有筆記"></i>' : '');
 }
 
@@ -4096,10 +4212,9 @@ function renderScoreBar() {
     const bar = document.getElementById('scoreBar');
     if (!bar) return;
     const total = adjustmentFields.length;
-    const legacy = adjustState.legacyCup;
-    const score = legacy ? (legacy.coe_total ?? null) : scoreFromAdjustments(adjustState.values);
-    const judged = adjustmentFields.filter(f => typeof adjustState.values[f.key] === 'number').length;
-    const done = legacy && score != null ? total : judged;
+    const score = scoringTotal(adjustState.scoring);
+    const judged = total - pendingAdjustments().length;
+    const done = adjustState.scoring.legacyCup && score != null ? total : judged;
     if (score == null) {
         bar.className = 'score-bar is-unscored';
         bar.style.setProperty('--ring', String(done / total));
@@ -4116,47 +4231,6 @@ function renderScoreBar() {
         <span class="score-bar-value">${score.toFixed(1)}</span>
         <span class="score-bar-desc">${escapeHtml(tier.badgeName)} · ${escapeHtml(tier.description)}</span>
         ${next ? `<span class="score-bar-next">距${escapeHtml(next.badgeName)}還差 ${toNext.toFixed(1)}</span>` : ''}`;
-}
-
-function buildAdjustmentPayload() {
-    const score = scoreFromAdjustments(adjustState.values);
-    const evaluations = {};
-    adjustmentFields.forEach(f => {
-        const entry = {
-            score: adjustState.values[f.key],
-            notes: document.getElementById(`${f.key}_notes`)?.value || '',
-        };
-        if (f.hasFlavorWheel) entry.flavors = getSelectedFlavorIds(`${f.key}_flavorList`);
-        Object.keys(adjustChipSpec(f.key) || {}).forEach(sub => {
-            entry[sub] = readChipGroup(`${f.key}_${sub}`);
-        });
-        evaluations[f.key] = entry;
-    });
-    return {
-        coe_total: score,
-        coe_tier_id: score == null ? null : tierFromScore(score).id,
-        evaluations,
-        observation: {},
-    };
-}
-
-// 只有 applyRecordToForm 會用（目前沒有路由會編輯既有的沖煮 / 品鑑）。
-function applyAdjustmentsToForm(mode, r) {
-    const values = recordAdjustments(mode, r);
-    const legacy = !isAdjustmentRecord(mode, r);
-    adjustmentFields.forEach(f => {
-        adjustState.values[f.key] = values[f.key];
-        const data = (legacy && f.key === 'aroma' ? r.observation?.aroma : r.evaluations?.[f.key]) || {};
-        const notesEl = document.getElementById(`${f.key}_notes`);
-        if (notesEl) notesEl.value = data.notes || '';
-        syncNotesSlot(`${f.key}_notes`, data.notes);
-        if (f.hasFlavorWheel) {
-            applyFlavorSelections(`${f.key}_flavorList`, Array.isArray(data.flavors) ? data.flavors : []);
-        }
-        Object.keys(adjustChipSpec(f.key) || {}).forEach(sub => writeChipGroup(`${f.key}_${sub}`, data[sub]));
-        renderAdjustRow(f.key);
-    });
-    renderScoreBar();
 }
 
 // ─── Chip groups and notes slots ─────────────────────────────────────────────
@@ -4953,7 +5027,7 @@ function buildFormPayload(mode) {
     const shopId = document.getElementById('f-shop').value || null;
     const notes = document.getElementById('f-notes').value;
 
-    const ev = buildAdjustmentPayload();
+    const ev = currentScoring();
 
     if (mode === 'cupping') {
         const beanName = document.getElementById('f-cupping-bean').value.trim() || null;
@@ -4982,7 +5056,7 @@ function buildFormPayload(mode) {
                 extraction_time: null,
             }),
             notes: notes || null,
-            schema_version: ADJUSTMENT_SCHEMA.cupping,
+            schema_version: ev.schema_version, // 位置固定在評分欄位前面
             ...ev,
         };
     }
@@ -5000,7 +5074,7 @@ function buildFormPayload(mode) {
         // v5 起店家體驗（環境/設施/風格/材質/服務/餐點/飲料）不再存在品鑑記錄裡，
         // 改存到 coffee.shop_notes（每人每店一筆）。
         notes: notes || null,
-        schema_version: ADJUSTMENT_SCHEMA.tasting,
+        schema_version: ev.schema_version,
         ...ev,
     };
 }
@@ -5011,9 +5085,9 @@ async function submitForm() {
     const { mode, recordId } = form;
 
     // 8 項都要判斷過才能存（#169）：沖煮、品鑑不會存出未評分的紀錄。
-    const pending = adjustmentFields.find(f => typeof adjustState.values[f.key] !== 'number');
+    const [pending] = pendingAdjustments();
     if (pending) {
-        document.querySelector(`.adjust-item[data-adjust-key="${pending.key}"] .adjust-value`)?.focus();
+        document.querySelector(`.adjust-item[data-adjust-key="${pending}"] .adjust-value`)?.focus();
         showToast('尚未填完：8 項評分都要判斷');
         return;
     }
@@ -5171,7 +5245,7 @@ function applyRecordToForm(mode, r) {
         refreshFormShopNote(shopSel.value);
     }
 
-    applyAdjustmentsToForm(mode, r);
+    loadScoring(r);
 }
 
 async function loadRecordIntoForm(mode, recordId) {
@@ -5191,7 +5265,7 @@ async function loadRecordIntoForm(mode, recordId) {
 
 // ─── View: 杯測場次 form ─────────────────────────────────────────────────────
 // 三個階段只往前走：setup（日期 + 杯數 + 編號）→ scoring（只評分）→ reveal（全部都能改）。
-// 一場多杯，但 DOM 裡同時只有「目前這一杯」的評分元件（#cup-editor：adjustState 單例、
+// 一場多杯，但 DOM 裡同時只有「目前這一杯」的評分元件（#cup-editor：評分只有一份、
 // 全域 id、initAdjustmentWidget 重複呼叫會疊 listener），其他杯存在 state.currentForm.cups。
 // 杯的 code 由編號格子直接寫進 cups，不經過元件；其餘欄位在切換、存檔、暫存前一律先 syncActiveCup()。
 // 每杯只有 id + code + readCupFromForm() 的 key，絕不含 created_at / user_id / session_id / position。
@@ -5216,17 +5290,6 @@ function readCupFromForm() {
     const beanType = getBeanType('session');
     const isBlend = beanType === 'blend';
     const text = id => document.getElementById(id).value.trim() || null;
-    // 舊杯：評分欄位原樣寫回（唯讀，見 adjustState.legacyCup）；新杯：8 項調整分。
-    const legacy = adjustState.legacyCup;
-    const ev = legacy
-        ? {
-            coe_total: legacy.coe_total,
-            coe_tier_id: legacy.coe_tier_id ?? null,
-            evaluations: legacy.evaluations ?? {},
-            observation: legacy.observation ?? {},
-            schema_version: legacy.schema_version,
-        }
-        : { ...buildAdjustmentPayload(), schema_version: ADJUSTMENT_SCHEMA.session_cup };
     return {
         shop_id: document.getElementById('f-shop').value || null,
         bean_name: text('f-cup-bean'),
@@ -5239,7 +5302,7 @@ function readCupFromForm() {
         defects: document.getElementById('f-defects').value || null,
         defects_tags: readChipGroup('defects_tags') || [],
         notes: document.getElementById('f-notes').value || null,
-        ...ev,
+        ...currentScoring(),
     };
 }
 
@@ -5268,10 +5331,7 @@ function writeCupToForm(c) {
 
     writeChipGroup('defects_tags', Array.isArray(c.defects_tags) ? c.defects_tags : []);
 
-    // 8 項：沒判斷完 = 這一杯未評分。舊杯唯讀、顯示換算值（adjustState.legacyCup）。
-    adjustState.legacyCup = isLegacyCup(c) ? c : null;
-    applyAdjustmentsToForm('session_cup', c);
-    renderAdjustLegacy();
+    loadScoring(c);
 }
 
 // 由後往前逐杯 write → sync：補齊 key 集合（批次 upsert 需要每杯 key 一致）並正規化
@@ -5670,7 +5730,6 @@ function bindSessionHandlers() {
             setCollapsed(name, !document.getElementById(`${name}-body`).hidden);
         });
     });
-    document.getElementById('f-adjust-reset').addEventListener('click', resetAdjustments);
 
     // 任何輸入 / 點擊（分數、chip、風味輪…）後，同步目前這杯並更新分頁、杯卡與摘要。
     // 子元素上的 handler 先跑完才輪到這裡。
@@ -5683,7 +5742,7 @@ function bindSessionHandlers() {
 }
 
 function initSessionForm() {
-    initAdjustmentWidget(); // 每次掛載只能呼叫一次（重複呼叫會疊 listener）
+    initAdjustmentWidget('session_cup'); // 每次掛載只能呼叫一次（重複呼叫會疊 listener）
     initCupDefects();
     renderProcessChips();
     bindFormHandlers({ onSubmit: submitSessionForm, onDelete: deleteCurrentSession });

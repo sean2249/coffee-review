@@ -5,7 +5,7 @@
 // - newCup：現在的表單存的杯。欄位預設照 migrations/0001_init.sql 的
 //   cupping_session_cups；schema_version 是表單送的 2（欄位預設 1 是舊版號，
 //   表單一定會送，見 ADJUSTMENT_SCHEMA.session_cup，tests/session-form 鎖住兩邊一致）。
-//   evaluations 照 buildAdjustmentPayload：8 項都在，沒判斷的 score 是 null，
+//   evaluations 照 writeScoring：8 項都在，沒判斷的 score 是 null，
 //   observation 是 {}。
 // - oldCup：#183 之前的表單存的杯（schema_version 1）。舊表單的
 //   buildEvaluationPayload 每次存檔都寫齊 8 項參考分與所有選項欄位，

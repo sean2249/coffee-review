@@ -25,6 +25,7 @@ beforeEach(async () => {
         <input id="f-item_ordered" value="冰滴">
         <input id="f-tasting-bean" value="聖馬丁莊園">
     `);
+    win.initAdjustmentWidget('tasting');
 });
 
 describe('buildFormPayload("tasting")', () => {

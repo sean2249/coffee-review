@@ -462,8 +462,8 @@ describe('8 項調整分（#183）', () => {
     // review #183：舊杯的唯讀狀態不能帶進下一個表單（例如接著去新增沖煮）。
     it('重新掛載評分元件 → 不再是舊杯、按鍵可以按', () => {
         expect(row('flavor').querySelector('[data-adjust="plus"]').disabled).toBe(true);
-        win.initAdjustmentWidget(); // 下一個表單掛載時做的事（這裡不點按鍵，不在意 listener 疊加）
-        expect(win.eval('adjustState.legacyCup')).toBeNull();
+        win.initAdjustmentWidget('cupping'); // 下一個表單掛載時做的事（這裡不點按鍵，不在意 listener 疊加）
+        expect(win.currentScoring().schema_version).toBe(4);
         expect(row('flavor').querySelector('[data-adjust="plus"]').disabled).toBe(false);
         expect($('#scoreBar').textContent).toContain('未評分 · 0/8');
     });

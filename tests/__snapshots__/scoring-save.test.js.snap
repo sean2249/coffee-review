@@ -1,0 +1,860 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`杯測存檔 > 新杯評完、舊杯重新評分、再評一半 1`] = `
+"[
+ {
+  "id": "k1",
+  "code": "A",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": 80.5,
+  "coe_tier_id": "d",
+  "evaluations": {
+   "aroma": {
+    "score": 0,
+    "notes": "",
+    "flavors": [
+     "aroma_flavorList__l1-sugar",
+     "aroma_flavorList__l1-sugar__l2-焦糖"
+    ],
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": ""
+   },
+   "flavor": {
+    "score": 1.5,
+    "notes": "  像果汁\\n第二行 ",
+    "flavors": [
+     "flavor_flavorList__l1-floral",
+     "flavor_flavorList__l1-fruit",
+     "flavor_flavorList__l1-fruit__l2-citrus",
+     "flavor_flavorList__l1-fruit__l2-berry",
+     "flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬",
+     "flavor_flavorList__l1-fruit__l2-citrus__l3-葡萄柚"
+    ],
+    "intensity": "",
+    "complexity": "",
+    "development": []
+   },
+   "cleanness": {
+    "score": -1,
+    "notes": "",
+    "description": ""
+   },
+   "acidity": {
+    "score": 0,
+    "notes": "",
+    "intensity": "微弱",
+    "types": [],
+    "textures": [
+     "活潑",
+     "多汁"
+    ]
+   },
+   "sweetness": {
+    "score": 0,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": 0,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": 0,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "balance": {
+    "score": 0,
+    "notes": "穩",
+    "description": "",
+    "dominant": []
+   }
+  },
+  "observation": {},
+  "schema_version": 2
+ },
+ {
+  "id": "k2",
+  "code": "B",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": 80.5,
+  "coe_tier_id": "d",
+  "evaluations": {
+   "aroma": {
+    "score": 0,
+    "notes": "",
+    "flavors": [
+     "aroma_flavorList__l1-sugar",
+     "aroma_flavorList__l1-sugar__l2-焦糖"
+    ],
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": ""
+   },
+   "flavor": {
+    "score": 1.5,
+    "notes": "  像果汁\\n第二行 ",
+    "flavors": [
+     "flavor_flavorList__l1-floral",
+     "flavor_flavorList__l1-fruit",
+     "flavor_flavorList__l1-fruit__l2-citrus",
+     "flavor_flavorList__l1-fruit__l2-berry",
+     "flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬",
+     "flavor_flavorList__l1-fruit__l2-citrus__l3-葡萄柚"
+    ],
+    "intensity": "",
+    "complexity": "",
+    "development": []
+   },
+   "cleanness": {
+    "score": -1,
+    "notes": "",
+    "description": ""
+   },
+   "acidity": {
+    "score": 0,
+    "notes": "",
+    "intensity": "微弱",
+    "types": [],
+    "textures": [
+     "活潑",
+     "多汁"
+    ]
+   },
+   "sweetness": {
+    "score": 0,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": 0,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": 0,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "balance": {
+    "score": 0,
+    "notes": "穩",
+    "description": "",
+    "dominant": []
+   }
+  },
+  "observation": {},
+  "schema_version": 2
+ },
+ {
+  "id": "k3",
+  "code": "C",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": null,
+  "coe_tier_id": null,
+  "evaluations": {
+   "aroma": {
+    "score": 0.5,
+    "notes": "花",
+    "flavors": [],
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": ""
+   },
+   "flavor": {
+    "score": null,
+    "notes": "",
+    "flavors": [],
+    "intensity": "",
+    "complexity": "",
+    "development": []
+   },
+   "cleanness": {
+    "score": null,
+    "notes": "",
+    "description": ""
+   },
+   "acidity": {
+    "score": null,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "textures": []
+   },
+   "sweetness": {
+    "score": null,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": null,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": null,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "balance": {
+    "score": null,
+    "notes": "",
+    "description": "",
+    "dominant": []
+   }
+  },
+  "observation": {},
+  "schema_version": 2
+ }
+]"
+`;
+
+exports[`杯測存檔 > 沒動過：舊杯原樣寫回，新杯照原樣 1`] = `
+"[
+ {
+  "id": "k1",
+  "code": "A",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": 87,
+  "coe_tier_id": "recommend",
+  "evaluations": {
+   "flavor": {
+    "score": 7,
+    "notes": "檸檬皮",
+    "intensity": "已經沒有的選項",
+    "complexity": "",
+    "development": [],
+    "flavors": [
+     "flavor_flavorList__l1-fruit",
+     "flavor_flavorList__l1-fruit__l2-citrus",
+     "flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬"
+    ]
+   },
+   "acidity": {
+    "score": 4.5,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "textures": []
+   },
+   "sweetness": {
+    "score": 5,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": 5,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": 5,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "cleanness": {
+    "score": 5,
+    "notes": "",
+    "description": ""
+   },
+   "balance": {
+    "score": 5,
+    "notes": "",
+    "description": "",
+    "dominant": []
+   },
+   "overall": {
+    "score": 8,
+    "notes": "",
+    "impression": "",
+    "intent": []
+   }
+  },
+  "observation": {
+   "aroma": {
+    "notes": "香",
+    "dryAroma": "花香",
+    "wetAroma": "柑橘",
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": "",
+    "flavors": []
+   }
+  },
+  "schema_version": 1
+ },
+ {
+  "id": "k2",
+  "code": "B",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": null,
+  "coe_tier_id": null,
+  "evaluations": {
+   "flavor": {
+    "score": 5,
+    "notes": "",
+    "intensity": "",
+    "complexity": "",
+    "development": [],
+    "flavors": []
+   },
+   "acidity": {
+    "score": 5,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "textures": []
+   },
+   "sweetness": {
+    "score": 5,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": 5,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": 5,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "cleanness": {
+    "score": 5,
+    "notes": "",
+    "description": ""
+   },
+   "balance": {
+    "score": 5,
+    "notes": "",
+    "description": "",
+    "dominant": []
+   },
+   "overall": {
+    "score": 5,
+    "notes": "",
+    "impression": "",
+    "intent": []
+   }
+  },
+  "observation": {
+   "aroma": {
+    "notes": "舊筆記",
+    "dryAroma": "",
+    "wetAroma": "",
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": "",
+    "flavors": []
+   }
+  },
+  "schema_version": 1
+ },
+ {
+  "id": "k3",
+  "code": "C",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": null,
+  "coe_tier_id": null,
+  "evaluations": {
+   "aroma": {
+    "score": null,
+    "notes": "",
+    "flavors": [],
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": ""
+   },
+   "flavor": {
+    "score": null,
+    "notes": "",
+    "flavors": [],
+    "intensity": "",
+    "complexity": "",
+    "development": []
+   },
+   "cleanness": {
+    "score": null,
+    "notes": "",
+    "description": ""
+   },
+   "acidity": {
+    "score": null,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "textures": []
+   },
+   "sweetness": {
+    "score": null,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": null,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": null,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "balance": {
+    "score": null,
+    "notes": "",
+    "description": "",
+    "dominant": []
+   }
+  },
+  "observation": {},
+  "schema_version": 2
+ },
+ {
+  "id": "k4",
+  "code": "D",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": null,
+  "coe_tier_id": null,
+  "evaluations": {
+   "aroma": {
+    "score": null,
+    "notes": "",
+    "flavors": [],
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": ""
+   },
+   "flavor": {
+    "score": 1,
+    "notes": "",
+    "flavors": [],
+    "intensity": "",
+    "complexity": "",
+    "development": []
+   },
+   "cleanness": {
+    "score": null,
+    "notes": "",
+    "description": ""
+   },
+   "acidity": {
+    "score": null,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "textures": []
+   },
+   "sweetness": {
+    "score": null,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": null,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": null,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "balance": {
+    "score": -1,
+    "notes": "",
+    "description": "",
+    "dominant": []
+   }
+  },
+  "observation": {},
+  "schema_version": 2
+ }
+]"
+`;
+
+exports[`杯測存檔 > 舊資料形狀不齊：補齊欄位、照畫面順序、清單裡沒有的丟掉 1`] = `
+"[
+ {
+  "id": "k1",
+  "code": "A",
+  "shop_id": null,
+  "bean_name": null,
+  "bean_type": null,
+  "origin": null,
+  "process": null,
+  "blend_composition": null,
+  "roast": null,
+  "defects": null,
+  "defects_tags": [],
+  "notes": null,
+  "coe_total": null,
+  "coe_tier_id": null,
+  "evaluations": {
+   "aroma": {
+    "score": null,
+    "notes": "",
+    "flavors": [],
+    "intensity": "",
+    "persistence": "",
+    "dryVsWet": ""
+   },
+   "flavor": {
+    "score": 1,
+    "notes": "a\\nb",
+    "flavors": [
+     "flavor_flavorList__l1-fruit",
+     "flavor_flavorList__l1-other",
+     "flavor_flavorList__l1-fruit__l2-berry",
+     "flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬"
+    ],
+    "intensity": "",
+    "complexity": "",
+    "development": []
+   },
+   "cleanness": {
+    "score": null,
+    "notes": "",
+    "description": ""
+   },
+   "acidity": {
+    "score": 0,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "textures": [
+     "活潑",
+     "多汁"
+    ]
+   },
+   "sweetness": {
+    "score": null,
+    "notes": "",
+    "intensity": "",
+    "types": [],
+    "persistence": ""
+   },
+   "mouthfeel": {
+    "score": null,
+    "notes": "",
+    "weight": "",
+    "texture": [],
+    "viscosity": "",
+    "touch": []
+   },
+   "aftertaste": {
+    "score": null,
+    "notes": "",
+    "length": "",
+    "quality": [],
+    "finish": []
+   },
+   "balance": {
+    "score": 0.5,
+    "notes": "",
+    "description": "",
+    "dominant": []
+   }
+  },
+  "observation": {},
+  "schema_version": 2
+ }
+]"
+`;
+
+exports[`沖煮 / 品鑑存檔 > cupping：整份評分 1`] = `
+"{
+ "shop_id": null,
+ "bean_name": "耶加",
+ "bean_type": "single",
+ "origin": null,
+ "process": null,
+ "blend_composition": null,
+ "roast": null,
+ "brew_plan_id": null,
+ "brew_plan_name": null,
+ "method": null,
+ "grind": null,
+ "water_temp": null,
+ "ratio": null,
+ "extraction_time": null,
+ "notes": null,
+ "schema_version": 4,
+ "coe_total": 80.5,
+ "coe_tier_id": "d",
+ "evaluations": {
+  "aroma": {
+   "score": 0,
+   "notes": "",
+   "flavors": [
+    "aroma_flavorList__l1-sugar",
+    "aroma_flavorList__l1-sugar__l2-焦糖"
+   ],
+   "intensity": "",
+   "persistence": "",
+   "dryVsWet": ""
+  },
+  "flavor": {
+   "score": 1.5,
+   "notes": "  像果汁\\n第二行 ",
+   "flavors": [
+    "flavor_flavorList__l1-floral",
+    "flavor_flavorList__l1-fruit",
+    "flavor_flavorList__l1-fruit__l2-citrus",
+    "flavor_flavorList__l1-fruit__l2-berry",
+    "flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬",
+    "flavor_flavorList__l1-fruit__l2-citrus__l3-葡萄柚"
+   ],
+   "intensity": "",
+   "complexity": "",
+   "development": []
+  },
+  "cleanness": {
+   "score": -1,
+   "notes": "",
+   "description": ""
+  },
+  "acidity": {
+   "score": 0,
+   "notes": "",
+   "intensity": "微弱",
+   "types": [],
+   "textures": [
+    "活潑",
+    "多汁"
+   ]
+  },
+  "sweetness": {
+   "score": 0,
+   "notes": "",
+   "intensity": "",
+   "types": [],
+   "persistence": ""
+  },
+  "mouthfeel": {
+   "score": 0,
+   "notes": "",
+   "weight": "",
+   "texture": [],
+   "viscosity": "",
+   "touch": []
+  },
+  "aftertaste": {
+   "score": 0,
+   "notes": "",
+   "length": "",
+   "quality": [],
+   "finish": []
+  },
+  "balance": {
+   "score": 0,
+   "notes": "穩",
+   "description": "",
+   "dominant": []
+  }
+ },
+ "observation": {}
+}"
+`;
+
+exports[`沖煮 / 品鑑存檔 > tasting：整份評分 1`] = `
+"{
+ "shop_id": "shop1",
+ "visit_date": null,
+ "price": null,
+ "item_ordered": "耶加",
+ "bean_name": null,
+ "bean_type": "single",
+ "notes": null,
+ "schema_version": 6,
+ "coe_total": 80.5,
+ "coe_tier_id": "d",
+ "evaluations": {
+  "aroma": {
+   "score": 0,
+   "notes": "",
+   "flavors": [
+    "aroma_flavorList__l1-sugar",
+    "aroma_flavorList__l1-sugar__l2-焦糖"
+   ],
+   "intensity": "",
+   "persistence": "",
+   "dryVsWet": ""
+  },
+  "flavor": {
+   "score": 1.5,
+   "notes": "  像果汁\\n第二行 ",
+   "flavors": [
+    "flavor_flavorList__l1-floral",
+    "flavor_flavorList__l1-fruit",
+    "flavor_flavorList__l1-fruit__l2-citrus",
+    "flavor_flavorList__l1-fruit__l2-berry",
+    "flavor_flavorList__l1-fruit__l2-citrus__l3-檸檬",
+    "flavor_flavorList__l1-fruit__l2-citrus__l3-葡萄柚"
+   ],
+   "intensity": "",
+   "complexity": "",
+   "development": []
+  },
+  "cleanness": {
+   "score": -1,
+   "notes": "",
+   "description": ""
+  },
+  "acidity": {
+   "score": 0,
+   "notes": "",
+   "intensity": "微弱",
+   "types": [],
+   "textures": [
+    "活潑",
+    "多汁"
+   ]
+  },
+  "sweetness": {
+   "score": 0,
+   "notes": "",
+   "intensity": "",
+   "types": [],
+   "persistence": ""
+  },
+  "mouthfeel": {
+   "score": 0,
+   "notes": "",
+   "weight": "",
+   "texture": [],
+   "viscosity": "",
+   "touch": []
+  },
+  "aftertaste": {
+   "score": 0,
+   "notes": "",
+   "length": "",
+   "quality": [],
+   "finish": []
+  },
+  "balance": {
+   "score": 0,
+   "notes": "穩",
+   "description": "",
+   "dominant": []
+  }
+ },
+ "observation": {}
+}"
+`;
