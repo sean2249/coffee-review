@@ -1,7 +1,5 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../lib/auth';
-import { requireAccess } from '../lib/auth';
-import { withUser } from '../lib/users';
 import { badRequest } from '../lib/errors';
 import type { Row, Table } from '../lib/json';
 import { rowToDto, rowsToDto } from '../lib/json';
@@ -18,8 +16,6 @@ export const recordTable = (type: string): RecordTable => {
 };
 
 const routes = new Hono<AppEnv>();
-routes.use('/api/records', requireAccess, withUser);
-routes.use('/api/records/*', requireAccess, withUser);
 
 // 取代前端三個平行查詢 + 前端合併。欄位投影必須與舊的 PostgREST select 逐字相同：
 // 列表卡片只認這些鍵，而 evaluations / observation 體積大，只有店家頁的常見風味

@@ -1,8 +1,6 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../lib/auth';
-import { requireAccess } from '../lib/auth';
-import { withUser } from '../lib/users';
 import { badRequest, readJson } from '../lib/errors';
 
 // Google Places 的代理。key 從此不再進瀏覽器——遷移前它是靠 HTTP referrer 限制
@@ -23,7 +21,7 @@ type GooglePlace = {
 };
 
 const routes = new Hono<AppEnv>();
-routes.use('/api/places/*', requireAccess, withUser, async (c, next) => {
+routes.use('/api/places/*', async (c, next) => {
     const { success } = await c.env.PLACES_LIMITER.limit({ key: c.get('userId') });
     if (!success) throw new HTTPException(429, { message: 'Google 搜尋太頻繁，請稍候再試' });
     await next();

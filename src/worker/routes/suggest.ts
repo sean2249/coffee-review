@@ -1,12 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../lib/auth';
-import { requireAccess } from '../lib/auth';
-import { withUser } from '../lib/users';
 
 const routes = new Hono<AppEnv>();
-// Hono 的 `/api/suggest/*` 也匹配 `/api/suggest` 本身；不要再加第二個 use，
-// 否則 requireAccess / withUser 會跑兩次。
-routes.use('/api/suggest/*', requireAccess, withUser);
 
 // 表單 datalist 的既有值：多張表 union 後去頭尾空白、不分大小寫去重，依使用次數
 // 由多到少排序（同次數依值）。每一段都帶 user_id = ?1，只看自己的資料。

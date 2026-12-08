@@ -1,7 +1,5 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../lib/auth';
-import { requireAccess } from '../lib/auth';
-import { withUser } from '../lib/users';
 import type { Row } from '../lib/json';
 import { rowsToDto } from '../lib/json';
 import { CUP_COLS, SESSION_COLS } from '../lib/columns';
@@ -10,7 +8,6 @@ import type { Bind } from '../lib/sql';
 import { badRequest, notFound, readJson } from '../lib/errors';
 
 const routes = new Hono<AppEnv>();
-routes.use('/api/sessions/*', requireAccess, withUser);
 
 // 場次 + 內嵌的杯（依 position 排好）。找不到回 200 null，對應原本的 maybeSingle()。
 routes.get('/api/sessions/:id', async (c) => {

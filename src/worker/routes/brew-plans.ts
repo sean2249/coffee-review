@@ -1,7 +1,5 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../lib/auth';
-import { requireAccess } from '../lib/auth';
-import { withUser } from '../lib/users';
 import type { Row } from '../lib/json';
 import { rowToDto, rowsToDto } from '../lib/json';
 import { BREW_PLAN_COLS } from '../lib/columns';
@@ -9,8 +7,6 @@ import { insertStatement, nowIso, pick, updateStatement } from '../lib/sql';
 import { badRequest, notFound, readJson } from '../lib/errors';
 
 const routes = new Hono<AppEnv>();
-// Hono 的 `/api/brew-plans/*` 也匹配 `/api/brew-plans` 本身；只寫一個 use。
-routes.use('/api/brew-plans/*', requireAccess, withUser);
 
 routes.get('/api/brew-plans', async (c) => {
     const { results } = await c.env.DB.prepare(

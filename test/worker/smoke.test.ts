@@ -2,6 +2,8 @@ import { env, SELF } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import worker from '../../src/worker/index';
 import type { Env } from '../../src/worker/env';
+import { requireAccess } from '../../src/worker/lib/auth';
+import { withUser } from '../../src/worker/lib/users';
 import { OWNER_ID, resetDb } from './helpers';
 
 beforeEach(resetDb);
@@ -54,12 +56,42 @@ describe('worker 骨架', () => {
         expect(res.status).toBe(401);
     });
 
-    it('設了 Access 但沒帶 token 時，沖煮計劃的列表與單筆都回 401', async () => {
+    it('設了 Access 但沒帶 token 時，所有 /api/* 路徑（含不存在的路徑）一律回 401', async () => {
         const accessEnv = { ...env, ACCESS_AUD: 'aud', ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com' } as Env;
-        for (const path of ['/api/brew-plans', '/api/brew-plans/x']) {
-            const res = await worker.fetch(new Request(`http://app.test${path}`), accessEnv, {} as ExecutionContext);
-            expect(`${path} -> ${res.status}`).toBe(`${path} -> 401`);
+        for (const [method, path] of [
+            ['GET', '/api/me'],
+            ['GET', '/api/records'],
+            ['GET', '/api/shops'],
+            ['GET', '/api/sessions/x'],
+            ['GET', '/api/brew-plans'],
+            ['GET', '/api/brew-plans/x'],
+            ['GET', '/api/suggest'],
+            ['POST', '/api/places/search'],
+            ['GET', '/api/unmatched'],
+        ] as const) {
+            const res = await worker.fetch(
+                new Request(`http://app.test${path}`, { method }),
+                accessEnv,
+                {} as ExecutionContext,
+            );
+            expect(`${method} ${path} -> ${res.status}`).toBe(`${method} ${path} -> 401`);
         }
+    });
+
+    it('requireAccess 與 withUser 只在 /api/* 集中註冊一次，且排在所有 API handler 前面', () => {
+        const accessRoutes = worker.routes.filter((r) => r.handler === requireAccess);
+        const userRoutes = worker.routes.filter((r) => r.handler === withUser);
+        expect(accessRoutes.map((r) => [r.method, r.path])).toEqual([['ALL', '/api/*']]);
+        expect(userRoutes.map((r) => [r.method, r.path])).toEqual([['ALL', '/api/*']]);
+
+        const authEnd = Math.max(
+            worker.routes.indexOf(accessRoutes[0]),
+            worker.routes.indexOf(userRoutes[0]),
+        );
+        const firstApiHandler = worker.routes.findIndex(
+            (r) => r.method !== 'ALL' && r.path.startsWith('/api/'),
+        );
+        expect(firstApiHandler).toBeGreaterThan(authEnd);
     });
 });
 

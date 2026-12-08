@@ -1,7 +1,5 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../lib/auth';
-import { requireAccess } from '../lib/auth';
-import { withUser } from '../lib/users';
 import type { Row } from '../lib/json';
 import { rowToDto } from '../lib/json';
 import { SHOP_CREATE_COLS, SHOP_NOTE_COLS, SHOP_UPDATE_COLS } from '../lib/columns';
@@ -9,8 +7,6 @@ import { insertStatement, nowIso, pick, updateStatement } from '../lib/sql';
 import { notFound, readJson } from '../lib/errors';
 
 const routes = new Hono<AppEnv>();
-routes.use('/api/shops', requireAccess, withUser);
-routes.use('/api/shops/*', requireAccess, withUser);
 
 // 店家是共享 registry：所有登入者都讀得到，所以這兩個查詢刻意沒有 user_id 條件。
 routes.get('/api/shops', async (c) => {
