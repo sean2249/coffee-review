@@ -2,6 +2,57 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+const localPlugin = {
+    rules: {
+        'require-capture-route': {
+            meta: {
+                type: 'problem',
+                docs: {
+                    description: 'Async view functions must guard DOM writes after await with captureRoute()',
+                },
+                schema: [],
+            },
+            create(context) {
+                return {
+                    'FunctionDeclaration[async=true]'(node) {
+                        if (!node.id || !/^view[A-Z]/.test(node.id.name)) return;
+                        const captured = new Set();
+                        const called = new Set();
+                        const walk = n => {
+                            if (!n || typeof n !== 'object') return;
+                            if (
+                                n.type === 'VariableDeclarator'
+                                && n.id.type === 'Identifier'
+                                && n.init?.type === 'CallExpression'
+                                && n.init.callee.type === 'Identifier'
+                                && n.init.callee.name === 'captureRoute'
+                            ) {
+                                captured.add(n.id.name);
+                            }
+                            if (n.type === 'CallExpression' && n.callee.type === 'Identifier') {
+                                called.add(n.callee.name);
+                            }
+                            for (const key of Object.keys(n)) {
+                                if (key === 'parent') continue;
+                                const val = n[key];
+                                if (Array.isArray(val)) val.forEach(walk);
+                                else if (val && typeof val.type === 'string') walk(val);
+                            }
+                        };
+                        walk(node.body);
+                        if (![...captured].some(name => called.has(name))) {
+                            context.report({
+                                node: node.id,
+                                message: `Async view "${node.id.name}" must call captureRoute() and check the returned guard after await so stale responses cannot overwrite #app after navigation.`,
+                            });
+                        }
+                    },
+                };
+            },
+        },
+    },
+};
+
 export default [
     {
         ignores: ['node_modules/**', '.wrangler/**', 'src/worker/worker-configuration.d.ts'],
@@ -24,11 +75,15 @@ export default [
                 ...globals.browser,
             },
         },
+        plugins: {
+            local: localPlugin,
+        },
         rules: {
             'no-unused-vars': ['warn', {
                 argsIgnorePattern: '^_',
                 varsIgnorePattern: '^_',
             }],
+            'local/require-capture-route': 'error',
         },
     },
     {
