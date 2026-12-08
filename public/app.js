@@ -761,7 +761,7 @@ function accountMarkup({ user, install = null }) {
             <i class="bi bi-person-circle account-avatar-placeholder"></i>
             <h3 class="card-title">設定</h3>
             <p class="text-muted">尚未取得登入身分，重新載入即可。</p>
-            <button class="btn btn-primary" id="account-signin">
+            <button type="button" class="btn btn-primary" id="account-signin">
                 <i class="bi bi-arrow-clockwise me-2"></i>重新載入
             </button>
         </div></div>`;
@@ -2580,7 +2580,7 @@ function renderSignInRequired() {
         <i class="bi bi-lock account-avatar-placeholder"></i>
         <h3 class="card-title">請先登入</h3>
         <p class="text-muted">你的記錄與店家筆記只有登入後才看得到。</p>
-        <button class="btn btn-primary" id="gate-signin">
+        <button type="button" class="btn btn-primary" id="gate-signin">
             <i class="bi bi-arrow-clockwise me-2"></i>重新載入
         </button>
     </div></div>`;
@@ -6218,7 +6218,7 @@ async function viewShopsList(root) {
         <div class="page-action-bar shops-action-bar">
             <input type="search" class="form-control shops-search-input" id="shops-search"
                    placeholder="搜尋店名或位置…" autocomplete="off">
-            <button class="btn btn-primary" id="shops-new">
+            <button type="button" class="btn btn-primary" id="shops-new">
                 <i class="bi bi-plus-lg me-1"></i>搜尋 / 新增店家
             </button>
         </div>
@@ -6284,7 +6284,7 @@ async function viewShopsList(root) {
             grid.innerHTML = `<div class="empty-state">
                 <i class="bi bi-shop"></i>
                 <p>還沒有店家</p>
-                <button class="btn btn-primary btn-sm" id="shops-new-inline">
+                <button type="button" class="btn btn-primary btn-sm" id="shops-new-inline">
                     <i class="bi bi-plus-lg me-1"></i>新增第一個店家
                 </button>
             </div>`;
@@ -6362,7 +6362,7 @@ function renderShopSummaryCard(summary) {
                     <div class="empty-state">
                         <i class="bi bi-cup-hot"></i>
                         <p>還沒有這家店的記錄</p>
-                        <button class="btn btn-primary btn-sm" id="shop-summary-cta">新增第一筆品鑑</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="shop-summary-cta">新增第一筆品鑑</button>
                     </div>
                 </div>
             </div>`;
@@ -6428,7 +6428,7 @@ function renderShopNoteCard(note) {
             <div class="card-body">
                 <h3 class="card-title">
                     <i class="bi bi-emoji-smile"></i>我的店家筆記
-                    <button class="btn btn-outline-secondary btn-sm ms-auto" id="shop-note-edit">
+                    <button type="button" class="btn btn-outline-secondary btn-sm ms-auto" id="shop-note-edit">
                         <i class="bi bi-pencil"></i>${note ? '編輯' : '新增'}
                     </button>
                 </h3>
@@ -6573,14 +6573,14 @@ async function viewShopDetail(root, shopId) {
                     <div class="shop-detail-header">
                         <h2 class="shop-detail-name"><i class="bi bi-shop"></i>${escapeHtml(shop.name)}${shop.google_place_id ? '<i class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}</h2>
                         <div class="shop-detail-actions">
-                            <button class="btn btn-primary btn-sm" id="shop-new-record">
+                            <button type="button" class="btn btn-primary btn-sm" id="shop-new-record">
                                 <i class="bi bi-plus-lg"></i>新增記錄
                             </button>
                             ${mapsLink}
-                            <button class="btn btn-outline-secondary btn-sm" id="shop-resync">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" id="shop-resync">
                                 <i class="bi bi-arrow-repeat"></i>從 Google 重新同步
                             </button>
-                            <button class="btn btn-outline-danger btn-sm" id="shop-delete">
+                            <button type="button" class="btn btn-outline-danger btn-sm" id="shop-delete">
                                 <i class="bi bi-trash"></i>刪除
                             </button>
                         </div>
