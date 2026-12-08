@@ -4,7 +4,9 @@
 //   • CDN libs（網址帶版本號）: stale-while-revalidate
 //   • /api/* 與 /cdn-cgi/*: pass-through, always go to network
 
-const VERSION = 'v40';
+// 尾巴是 APP_SHELL 本機檔的雜湊。內容一變就要換成測試印出的新值，
+// 快取名稱才會跟著變，activate 才清得掉舊的 precache。
+const VERSION = 'v41-449395e1b861';
 const CACHE = `coffee-review-${VERSION}`;
 
 const APP_SHELL = [
