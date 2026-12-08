@@ -1012,19 +1012,18 @@ function mountStatsCharts(box, records) {
 async function viewStats(root) {
     if (renderAccessGate(root)) return;
     root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
-    // 讀取期間使用者可能已經換頁；#app 是共用的，晚回來的結果不能蓋掉新畫面。
-    const route = location.hash;
+    const isCurrent = captureRoute();
     try {
         // refreshShopsCache 失敗只會 warn：排行照樣顯示，店名留空。
         // 風味偏好要 evaluations / observation，沒帶旗標 Worker 不回這兩欄。
         const [records] = await Promise.all([api.listRecords({ type: 'all', withEvaluations: true }), refreshShopsCache()]);
-        if (location.hash !== route) return;
+        if (!isCurrent()) return;
         const stats = summarizePersonalStats(records);
         root.innerHTML = statsMarkup(stats) + (stats.total > 0 ? '<div id="stats-charts"></div>' : '');
         if (stats.total > 0) mountStatsCharts(document.getElementById('stats-charts'), records);
     } catch (e) {
         console.error(e);
-        if (location.hash !== route) return;
+        if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
             <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
             <div><button type="button" class="btn btn-outline-secondary mt-3" id="stats-retry">
@@ -1349,13 +1348,13 @@ function brewPlansListMarkup(mine) {
 async function viewBrewPlans(root) {
     if (renderAccessGate(root)) return;
     root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
-    const route = location.hash;
+    const isCurrent = captureRoute();
     try {
         const mine = await api.listBrewPlans();
-        if (location.hash !== route) return;
+        if (!isCurrent()) return;
         root.innerHTML = brewPlansListMarkup(mine || []);
     } catch (e) {
-        if (location.hash === route) brewLoadError(root, e);
+        if (isCurrent()) brewLoadError(root, e);
     }
 }
 
@@ -1423,14 +1422,14 @@ function brewPlanDetailMarkup(plan) {
 
 async function viewBrewPlanDetail(root, id) {
     if (renderAccessGate(root)) return;
-    const route = location.hash;
+    const isCurrent = captureRoute();
     try {
         const plan = await findBrewPlan(id);
-        if (location.hash !== route) return;
+        if (!isCurrent()) return;
         if (!plan) { viewNotFound(root); return; }
         root.innerHTML = brewPlanDetailMarkup(plan);
     } catch (e) {
-        if (location.hash === route) brewLoadError(root, e);
+        if (isCurrent()) brewLoadError(root, e);
     }
 }
 
@@ -1541,16 +1540,16 @@ function brewFormMarkup(draft, { planId }) {
 
 async function viewBrewPlanForm(root, { planId = null, fromId = null } = {}) {
     if (renderAccessGate(root)) return;
-    const route = location.hash;
+    const isCurrent = captureRoute();
     let plan = null;
     try {
         if (planId) plan = await api.getBrewPlan(planId);
         else if (fromId) plan = await findBrewPlan(fromId);
     } catch (e) {
-        if (location.hash === route) brewLoadError(root, e);
+        if (isCurrent()) brewLoadError(root, e);
         return;
     }
-    if (location.hash !== route) return;
+    if (!isCurrent()) return;
     if ((planId || fromId) && !plan) { viewNotFound(root); return; }
     mountBrewPlanForm(root, { planId, draft: brewPlanDraft(plan, { copy: !!fromId }) });
 }
@@ -1773,7 +1772,17 @@ function navigate(path) {
     }
 }
 
+let routeGen = 0;
+
+// renderRoute 每進來一次就把世代加一。非同步 view 在 await 之後呼叫回傳的函式：
+// 換了頁，或 A → B → A 重入同一個 hash，較早的那次都是 false，不能再寫 #app。
+function captureRoute() {
+    const gen = routeGen;
+    return () => gen === routeGen;
+}
+
 async function renderRoute() {
+    routeGen += 1;
     const { parts, query } = parseHash();
     const root = document.getElementById('app');
 
@@ -2302,6 +2311,7 @@ function openFilterDrawer() {
 // ─── View: records list ─────────────────────────────────────────────────────
 async function viewRecordsList(root, query = {}) {
     if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
 
     hydrateFilterFromQuery(query);
 
@@ -2384,6 +2394,7 @@ async function viewRecordsList(root, query = {}) {
 
     updateAdvBadge();
     await loadAndRenderCards();
+    if (!isCurrent()) return;
 }
 
 // 最近一次抓到、尚未篩選的列表。排序 / 分組只是重排，直接拿它重繪，不再打 API ——
@@ -2410,7 +2421,7 @@ async function loadAndRenderCards() {
     container.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
     try {
         const [rows] = await Promise.all([api.listRecords({ type: state.listFilter.type, withSearch }), listShopsReady]);
-        if (seq !== listReqSeq) return;
+        if (seq !== listReqSeq || !container.isConnected) return;
         listRows = rows;
         listRowsHaveSearch = withSearch;
         listPendingSearch = false;
@@ -2629,8 +2640,10 @@ function viewNewModePicker(root) {
 async function viewRecordDetail(root, { mode, recordId }) {
     if (renderAccessGate(root)) return;
     root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    const isCurrent = captureRoute();
     try {
         const [, r] = await Promise.all([refreshShopsCache(), api.getRecord(mode, recordId)]);
+        if (!isCurrent()) return;
         if (!r) {
             root.innerHTML = `<div class="card"><div class="card-body">
                 <h3 class="card-title"><i class="bi bi-exclamation-circle"></i>找不到記錄</h3>
@@ -2638,9 +2651,12 @@ async function viewRecordDetail(root, { mode, recordId }) {
             </div></div>`;
             return;
         }
-        root.innerHTML = renderRecordDetail(mode, r, { planStatus: await brewPlanStatus(r) });
+        const planStatus = await brewPlanStatus(r);
+        if (!isCurrent()) return;
+        root.innerHTML = renderRecordDetail(mode, r, { planStatus });
     } catch (e) {
         console.error(e);
+        if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
             <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         </div>`;
@@ -3219,6 +3235,7 @@ function decodeFlavorMeta(id) {
 // ─── View: record form (沖煮 / 品鑑) ─────────────────────────────────────────
 async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
 
     // Mount the template
     const tpl = document.getElementById('tpl-form');
@@ -3233,6 +3250,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     bindFormHandlers();
 
     await refreshShopsCache();
+    if (!isCurrent() || state.currentForm !== form) return;
     populateShopSelect(document.getElementById('f-shop'), mode === 'tasting');
     applyShopPrefill(prefillShopId);
 
@@ -3258,7 +3276,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
         document.getElementById('f-save-label').textContent = '儲存';
         document.getElementById('f-delete').hidden = true;
     }
-    if (state.currentForm === form) guardFormLeave(form);
+    if (isCurrent() && state.currentForm === form) guardFormLeave(form);
 }
 
 // ─── 離開提醒（沖煮 / 品鑑，#169） ──────────────────────────────────────────
@@ -5249,8 +5267,10 @@ function applyRecordToForm(mode, r) {
 }
 
 async function loadRecordIntoForm(mode, recordId) {
+    const isCurrent = captureRoute();
     try {
         const r = await api.getRecord(mode, recordId);
+        if (!isCurrent()) return;
         if (!r) {
             showErrorToast('找不到記錄');
             navigate('/records');
@@ -5259,6 +5279,7 @@ async function loadRecordIntoForm(mode, recordId) {
 
         applyRecordToForm(mode, r);
     } catch (e) {
+        if (!isCurrent()) return;
         showFailureToast('讀取', e);
     }
 }
@@ -5875,6 +5896,7 @@ function renderSessionNotFound() {
 
 async function viewSessionForm(root, { sessionId = null } = {}) {
     if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
 
     // 先讀完資料才掛表單：載入中就能點的話，按儲存會把空白場次蓋回去。
     root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
@@ -5898,14 +5920,14 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
         try {
             session = await api.getSession(sessionId);
         } catch (e) {
-            if (state.currentForm !== form) return;
+            if (!isCurrent() || state.currentForm !== form) return;
             console.error(e);
             root.innerHTML = `<div class="empty-state error">
                 <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
             </div>`;
             return;
         }
-        if (state.currentForm !== form) return;
+        if (!isCurrent() || state.currentForm !== form) return;
         if (!session) {
             root.innerHTML = renderSessionNotFound();
             return;
@@ -5918,7 +5940,7 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
     }
 
     await shopsReady;
-    if (state.currentForm !== form) return; // 讀取期間已離開頁面
+    if (!isCurrent() || state.currentForm !== form) return;
 
     const tpl = document.getElementById('tpl-session-form');
     root.innerHTML = '';
@@ -6022,15 +6044,14 @@ function renderCupRanking(cups) {
 async function viewSessionDetail(root, sessionId) {
     if (renderAccessGate(root)) return;
     root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
-    // 讀取期間使用者可能已經換頁；#app 是共用的，晚回來的結果不能蓋掉新畫面。
-    const route = location.hash;
+    const isCurrent = captureRoute();
     try {
         const [, s] = await Promise.all([refreshShopsCache(), api.getSession(sessionId)]);
-        if (location.hash !== route) return;
+        if (!isCurrent()) return;
         root.innerHTML = s ? renderSessionDetail(s) : renderSessionNotFound();
     } catch (e) {
         console.error(e);
-        if (location.hash !== route) return;
+        if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
             <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         </div>`;
@@ -6192,6 +6213,7 @@ async function refreshShopIfStale(shop) {
 // ─── View: shops list ───────────────────────────────────────────────────────
 async function viewShopsList(root) {
     if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
     root.innerHTML = `
         <div class="page-action-bar shops-action-bar">
             <input type="search" class="form-control shops-search-input" id="shops-search"
@@ -6254,6 +6276,7 @@ async function viewShopsList(root) {
             api.listShops(),
             api.listRecords({ type: 'all' }).catch(() => []),
         ]);
+        if (!isCurrent()) return;
         const stats = aggregateShopStats(flattenSessionCups(records));
         state.shops = shops;
         state.shopsLoaded = true;
@@ -6282,6 +6305,7 @@ async function viewShopsList(root) {
         });
     } catch (e) {
         console.error(e);
+        if (!isCurrent()) return;
         grid.innerHTML =
             `<div class="empty-state error"><i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次</div>`;
     }
@@ -6513,6 +6537,7 @@ function mountShopNoteCard(host, shopId, note) {
 
 async function viewShopDetail(root, shopId) {
     if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
     root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
     try {
         const [fetched, allRecords, shopNote] = await Promise.all([
@@ -6520,6 +6545,7 @@ async function viewShopDetail(root, shopId) {
             api.listRecords({ type: 'all', withEvaluations: true }),
             api.getShopNote(shopId),
         ]);
+        if (!isCurrent()) return;
         // 杯測場次攤成單杯：豆源店家掛在杯上，連到這家店的每一杯各算一筆。
         const records = flattenSessionCups(allRecords).filter(r => r.shop_id === shopId);
         if (!fetched) {
@@ -6532,6 +6558,7 @@ async function viewShopDetail(root, shopId) {
 
         // Places 內容有 30 天快取上限；過期就在這裡補抓一次再渲染。
         const shop = await refreshShopIfStale(fetched);
+        if (!isCurrent()) return;
 
         const mapsLink = shop.google_place_id
             ? `<a class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener noreferrer"
@@ -6618,6 +6645,7 @@ async function viewShopDetail(root, shopId) {
         });
     } catch (e) {
         console.error(e);
+        if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
             <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
         </div>`;
