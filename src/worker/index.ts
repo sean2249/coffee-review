@@ -14,8 +14,11 @@ const app = new Hono<AppEnv>();
 app.onError(onError);
 
 // 刻意沒有免認證的端點（連 /api/health 都沒有）：那會是唯一能讓未認證流量
-// 喚起 Worker 的入口。Access 在邊緣就擋下其餘所有請求。
-app.get('/api/me', requireAccess, withUser, (c) =>
+// 喚起 Worker 的入口。所有 /api/* 集中在此掛一次 requireAccess + withUser，
+// 各子路由不重複註冊，新增端點也不可能漏接認證。
+app.use('/api/*', requireAccess, withUser);
+
+app.get('/api/me', (c) =>
     c.json({
         auth: c.get('auth'),
         user_id: c.get('userId'),
