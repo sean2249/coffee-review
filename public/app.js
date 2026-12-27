@@ -4722,9 +4722,18 @@ function scheduleFormDraft() {
     draftTimer = setTimeout(saveFormDraft, 500);
 }
 
+// 「接著填」要套在全新的空白表單上：套在已經帶入別筆的表單，草稿裡空著的欄位會留下那一筆的值。
+let draftToRestore = null;
+
 function offerFormDraft(mode) {
     const draft = readFormDraft(mode);
+    const restore = draftToRestore === mode;
+    draftToRestore = null;
     if (!draft) return;
+    if (restore) {
+        applyRecordToForm(mode, draft.payload);
+        return;
+    }
     const at = new Date(draft.savedAt);
     const box = document.createElement('div');
     box.className = 'card draft-offer';
@@ -4741,8 +4750,13 @@ function offerFormDraft(mode) {
             if (!ok || !box.isConnected) return;
         }
         box.remove();
-        if (action === 'restore') applyRecordToForm(mode, draft.payload);
-        else clearFormDraft(mode);
+        if (action === 'restore') {
+            draftToRestore = mode;
+            formLeaveGuard = null; // 換掉現在的內容已經問過了
+            navigate(`/new/${mode}`);
+            return;
+        }
+        clearFormDraft(mode);
         scheduleFormDraft();
     });
     document.querySelector('.record-form').prepend(box);
