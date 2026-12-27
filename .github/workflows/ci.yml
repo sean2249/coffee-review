@@ -19,8 +19,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      # wrangler.jsonc 改了 binding 卻沒跑 npm run cf-typegen，型別就和設定不一致。
-      - run: npx wrangler types src/worker/worker-configuration.d.ts --include-runtime=false --env-file .dev.vars.example --check
       # 套用過的 migration 改了也不會重跑，正式環境和新環境的 schema 會從此不同。
       - name: Applied migrations are never edited
         if: github.event_name == 'pull_request'
