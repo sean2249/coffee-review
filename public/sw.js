@@ -1,10 +1,10 @@
 // Coffee Review — Service Worker
 // Cache strategy:
 //   • 整頁導航 + 同源 app shell: network-first，離線才用快取
-//   • CDN libs（網址帶版本號）: stale-while-revalidate
+//   • vendor/（Bootstrap、圖示，很少變）: stale-while-revalidate
 //   • /api/* 與 /cdn-cgi/*: pass-through, always go to network
 
-const VERSION = 'v41';
+const VERSION = 'v42';
 const CACHE = `coffee-review-${VERSION}`;
 
 const APP_SHELL = [
@@ -15,9 +15,9 @@ const APP_SHELL = [
     './manifest.json',
     './icons/icon-192.png',
     './icons/icon-512.png',
-    'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css',
-    'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js',
-    'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css',
+    './vendor/bootstrap.min.css',
+    './vendor/icons.css',
+    './vendor/icons.woff2',
 ];
 
 self.addEventListener('install', event => {
@@ -81,7 +81,7 @@ self.addEventListener('fetch', event => {
         event.respondWith(networkFirst(event.request, './index.html'));
         return;
     }
-    if (url.origin === self.location.origin) {
+    if (url.origin === self.location.origin && !url.pathname.startsWith('/vendor/')) {
         event.respondWith(networkFirst(event.request));
         return;
     }

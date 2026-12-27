@@ -31,6 +31,8 @@ routes.get('/api/records', async (c) => {
     const withSearch = c.req.query('withSearch') === '1';
     const withEvaluations = withSearch || c.req.query('withEvaluations') === '1';
     const userId = c.get('userId');
+    // 店家頁只要這家店的：場次只帶連到這家店的杯，沒有的場次整場略過。
+    const shopId = c.req.query('shop') || null;
     const db = c.env.DB;
 
     const flavour = withEvaluations ? ', evaluations, observation' : '';
@@ -44,9 +46,9 @@ routes.get('/api/records', async (c) => {
             db
                 .prepare(
                     `select ${base}, bean_name, origin${cuppingSearch} from cupping_records
-                     where user_id = ?1 order by created_at desc`,
+                     where user_id = ?1 and (?2 is null or shop_id = ?2) order by created_at desc`,
                 )
-                .bind(userId)
+                .bind(userId, shopId)
                 .all<Row>()
                 .then((r) => tag(rowsToDto('cupping_records', r.results), 'cupping')),
         );
@@ -56,15 +58,15 @@ routes.get('/api/records', async (c) => {
             db
                 .prepare(
                     `select ${base}, visit_date, item_ordered, bean_name${tastingSearch} from tasting_records
-                     where user_id = ?1 order by created_at desc`,
+                     where user_id = ?1 and (?2 is null or shop_id = ?2) order by created_at desc`,
                 )
-                .bind(userId)
+                .bind(userId, shopId)
                 .all<Row>()
                 .then((r) => tag(rowsToDto('tasting_records', r.results), 'tasting')),
         );
     }
     if (type === 'all' || type === 'session') {
-        tasks.push(listSessionsWithCups(db, userId, flavour, withSearch));
+        tasks.push(listSessionsWithCups(db, userId, flavour, withSearch, shopId));
     }
 
     const merged = (await Promise.all(tasks)).flat();
@@ -89,6 +91,7 @@ async function listSessionsWithCups(
     userId: string,
     flavour: string,
     withSearch: boolean,
+    shopId: string | null,
 ): Promise<Row[]> {
     const cupSearch = withSearch ? ', origin, process, blend_composition, roast, notes, defects' : '';
     // 杯的查詢不依賴場次的結果（只用 user_id），一次 batch 送出，省一次 Worker → D1 往返。
@@ -102,9 +105,10 @@ async function listSessionsWithCups(
         db
             .prepare(
                 `select session_id, id, code, position, shop_id, bean_name, bean_type, coe_total, coe_tier_id${flavour}${cupSearch}
-                 from cupping_session_cups where user_id = ?1 order by position`,
+                 from cupping_session_cups
+                 where user_id = ?1 and (?2 is null or shop_id = ?2) order by position`,
             )
-            .bind(userId),
+            .bind(userId, shopId),
     ]);
     if (sessions.results.length === 0) return [];
 
@@ -115,7 +119,8 @@ async function listSessionsWithCups(
         if (list) list.push(rowToDto('cupping_session_cups', cup) as Row);
         else bySession.set(String(sessionId), [rowToDto('cupping_session_cups', cup) as Row]);
     }
-    return sessions.results.map((s) => ({
+    const listed = shopId ? sessions.results.filter((s) => bySession.has(String(s.id))) : sessions.results;
+    return listed.map((s) => ({
         ...s,
         cups: bySession.get(String(s.id)) ?? [],
         _type: 'session',

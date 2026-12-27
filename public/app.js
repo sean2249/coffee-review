@@ -474,7 +474,31 @@ function clearAuthReloadMark() {
     }
 }
 
+// 開頁時和 /api/me 同時送出的請求（warmBoot），第一次有人要同一個路徑就直接拿它。
+const bootRequests = new Map();
+
+// 第一頁要的資料不必等身分回來才開始抓，省一趟往返；沒登入時 Worker 照樣擋。
+function warmBoot() {
+    const { parts, query } = parseHash();
+    if (['me', 'new', 'plans'].includes(parts[0])) return;
+    const paths = ['/api/shops'];
+    if (!parts.length || parts[0] === 'records') {
+        const type = ['cupping', 'tasting', 'session'].includes(query.type) ? query.type : 'all';
+        if (!query.q && !query.shop) paths.push(`/api/records?type=${type}`);
+    }
+    for (const path of paths) {
+        const p = apiFetch(path);
+        p.catch(() => {}); // 失敗由之後拿它的那一頁處理
+        bootRequests.set(path, p);
+    }
+}
+
 async function apiFetch(path, { method = 'GET', body, keepalive = false } = {}) {
+    if (method === 'GET' && bootRequests.has(path)) {
+        const early = bootRequests.get(path);
+        bootRequests.delete(path);
+        return early;
+    }
     const hasBody = body !== undefined;
     const res = await fetch(path, {
         method,
@@ -557,10 +581,12 @@ const api = {
     // 只有店家頁的常見風味需要；記錄列表、店家列表不必為了用不到的欄位多下載。
     // withSearch：記錄列表有搜尋字時才帶，多拉全文搜尋要比對的文字欄位（隱含 withEvaluations）。
     // 三種類型的合併與排序都在 Worker 做。
-    listRecords({ type = 'all', withEvaluations = false, withSearch = false } = {}) {
+    // shopId：只要連到這家店的（場次只帶連到這家店的杯）。
+    listRecords({ type = 'all', withEvaluations = false, withSearch = false, shopId = null } = {}) {
         const qs = new URLSearchParams({ type });
         if (withEvaluations) qs.set('withEvaluations', '1');
         if (withSearch) qs.set('withSearch', '1');
+        if (shopId) qs.set('shop', shopId);
         return apiFetch(`/api/records?${qs}`);
     },
 
@@ -4737,14 +4763,9 @@ function setScaleValue(key, val) {
 const formShopNote = { shopId: null, baseline: null };
 
 // 初始收合狀態靠 class 設定（.collapse.show + 按鈕的 collapsed / aria）；
-// 之後使用者自己點開點關由 Bootstrap 的 collapse 接手。
+// 之後使用者自己點開點關由 onCollapseToggleClick 接手。
 function setFormShopNoteExpanded(expanded) {
-    const body = document.getElementById('formShopNote');
-    const toggle = document.getElementById('form-shop-note-toggle');
-    if (!body || !toggle) return;
-    body.classList.toggle('show', expanded);
-    toggle.classList.toggle('collapsed', !expanded);
-    toggle.setAttribute('aria-expanded', String(expanded));
+    setCardExpanded(document.getElementById('form-shop-note-toggle'), expanded);
 }
 
 // note 為 null = 這家店還沒填過筆記。
@@ -4822,6 +4843,20 @@ async function saveShopNoteSnapshot(snapshot, { updateBaseline }) {
         console.error(e);
         return false;
     }
+}
+
+// 卡片標題的收合：按鈕上的 data-collapse-toggle 是內容區塊的 id。
+function setCardExpanded(toggle, expanded) {
+    const body = toggle && document.getElementById(toggle.dataset.collapseToggle);
+    if (!body) return;
+    body.classList.toggle('show', expanded);
+    toggle.classList.toggle('collapsed', !expanded);
+    toggle.setAttribute('aria-expanded', String(expanded));
+}
+
+function onCollapseToggleClick(e) {
+    const toggle = e.target.closest?.('[data-collapse-toggle]');
+    if (toggle) setCardExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true');
 }
 
 // ─── Form event wiring + data flow ──────────────────────────────────────────
@@ -6542,7 +6577,7 @@ async function viewShopDetail(root, shopId) {
     try {
         const [fetched, allRecords, shopNote] = await Promise.all([
             api.getShop(shopId),
-            api.listRecords({ type: 'all', withEvaluations: true }),
+            api.listRecords({ type: 'all', withEvaluations: true, shopId }),
             api.getShopNote(shopId),
         ]);
         if (!isCurrent()) return;
@@ -6673,15 +6708,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (root) root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>載入中…</div>';
     // 必須等 session 還原完才首次 render：RLS 收緊後 state.user 為 null 會被當成未登入，
     // 提前 render 會讓已登入者開場看到「請先登入」。
+    warmBoot();
     await initAuth();
     authBootstrapped = true;
     // 在 auth 就緒後才掛 hashchange，避免 bootstrap 期間的 hash 設定觸發一次半成品 render。
     window.addEventListener('hashchange', onHashChange);
     window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('click', onLeaveLinkClick, true);
+    document.addEventListener('click', onCollapseToggleClick);
     // iOS 可能直接關掉背景的 PWA：切到背景時先把 ② 評分到一半的內容暫存起來。
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') autosaveSession({ keepalive: true });
     });
     renderRoute();
+    bootRequests.clear(); // 第一頁沒用到的就丟掉，免得之後拿到舊資料
 });
