@@ -4,7 +4,7 @@
 //   • vendor/（Bootstrap、圖示，很少變）: stale-while-revalidate
 //   • /api/* 與 /cdn-cgi/*: pass-through, always go to network
 
-const VERSION = 'v45';
+const VERSION = 'v46';
 const CACHE = `coffee-review-${VERSION}`;
 
 const APP_SHELL = [
@@ -35,7 +35,8 @@ self.addEventListener('activate', event => {
     event.waitUntil(
         caches.keys()
             .then(keys => Promise.all(
-                keys.filter(k => k !== CACHE).map(k => caches.delete(k))
+                // 只清自己的舊版；離線副本（coffee-offline）是 app.js 管的
+                keys.filter(k => k.startsWith('coffee-review-') && k !== CACHE).map(k => caches.delete(k))
             ))
             .then(() => self.clients.claim())
     );

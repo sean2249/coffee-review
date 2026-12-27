@@ -503,20 +503,30 @@ async function apiFetch(path, { method = 'GET', body, keepalive = false } = {}) 
         return early;
     }
     const hasBody = body !== undefined;
-    const res = await fetch(path, {
-        method,
-        headers: hasBody
-            ? { accept: 'application/json', 'content-type': 'application/json' }
-            : { accept: 'application/json' },
-        body: hasBody ? JSON.stringify(body) : undefined,
-        credentials: 'same-origin',   // 帶上 Cloudflare Access 的 CF_Authorization cookie
-        keepalive,                    // app 切到背景時的暫存：頁面被收起也要送完
-        // Access 的 session 過期時 /api/* 會 302 到 team domain。預設的 follow 會讓
-        // fetch 跟過去，然後因為跨來源沒有 CORS 標頭而 reject 成 TypeError —— 那樣
-        // 就偵測不到「該重新登入了」。manual 讓它回一個 type 'opaqueredirect' 的空
-        // 回應，判斷得出來。/api/* 自己從不重導，所以不會誤擋正常回應。
-        redirect: 'manual',
-    });
+    let res;
+    try {
+        res = await fetch(path, {
+            method,
+            headers: hasBody
+                ? { accept: 'application/json', 'content-type': 'application/json' }
+                : { accept: 'application/json' },
+            body: hasBody ? JSON.stringify(body) : undefined,
+            credentials: 'same-origin',   // 帶上 Cloudflare Access 的 CF_Authorization cookie
+            keepalive,                    // app 切到背景時的暫存：頁面被收起也要送完
+            // Access 的 session 過期時 /api/* 會 302 到 team domain。預設的 follow 會讓
+            // fetch 跟過去，然後因為跨來源沒有 CORS 標頭而 reject 成 TypeError —— 那樣
+            // 就偵測不到「該重新登入了」。manual 讓它回一個 type 'opaqueredirect' 的空
+            // 回應，判斷得出來。/api/* 自己從不重導，所以不會誤擋正常回應。
+            redirect: 'manual',
+        });
+    } catch (e) {
+        return answerOffline(path, method, e);
+    }
+    showOfflineBar(null);
+    if (method !== 'GET' && res.ok) {
+        offlineStale = true;
+        scheduleOfflineRefresh();
+    }
     // 需要重新登入：重新載入整頁，讓瀏覽器走完 Access 的流程 —— 這取代了原本的
     // token refresh。403 是 Access 的「你不在 allow-list」頁，同樣只能重走一次。
     if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
@@ -538,6 +548,120 @@ async function apiFetch(path, { method = 'GET', body, keepalive = false } = {}) 
 
 const enc = encodeURIComponent;
 
+// ─── 離線副本（#148） ────────────────────────────────────────────────────────
+// 有網路時存一份自己的全部資料（GET /api/export）在這台裝置；斷線時唯讀頁面從這份回答。
+// 只能看不能改。登出或換人就刪掉。
+const OFFLINE_CACHE = 'coffee-offline';
+const OFFLINE_KEY = '/offline-copy';
+const OFFLINE_MAX_AGE_MS = 60 * 60 * 1000;
+
+async function readOfflineCopy() {
+    try {
+        const res = await caches.match(OFFLINE_KEY, { cacheName: OFFLINE_CACHE });
+        return res ? await res.json() : null;
+    } catch {
+        return null; // 沒有 Cache API 或被封鎖：就是沒有離線副本
+    }
+}
+
+async function clearOfflineCopy() {
+    try {
+        await caches.delete(OFFLINE_CACHE);
+    } catch { /* 沒有 Cache API 就沒有東西要刪 */ }
+}
+
+// 開頁時舊了才更新；存過、改過或刪過東西之後（offlineStale）一定更新。
+let offlineStale = false;
+let offlineSaving = null;
+
+// 連續存檔（例如杯測暫存）只在停下來之後更新一次。
+let offlineTimer = null;
+function scheduleOfflineRefresh(ms = 5000) {
+    clearTimeout(offlineTimer);
+    offlineTimer = setTimeout(refreshOfflineCopy, ms);
+}
+
+function refreshOfflineCopy() {
+    offlineSaving ??= saveOfflineCopy().finally(() => { offlineSaving = null; });
+    return offlineSaving;
+}
+
+async function saveOfflineCopy() {
+    const user = state.user;
+    if (!user || !('caches' in window)) return;
+    const old = await readOfflineCopy();
+    if (old && old.user.id !== user.id) await clearOfflineCopy();
+    else if (old && !offlineStale && Date.now() - old.savedAt < OFFLINE_MAX_AGE_MS) return;
+    offlineStale = false;
+    try {
+        const data = await apiFetch('/api/export');
+        if (currentUserId() !== user.id) return;
+        const body = JSON.stringify({ user, savedAt: Date.now(), data });
+        await (await caches.open(OFFLINE_CACHE)).put(OFFLINE_KEY, new Response(body, { headers: { 'content-type': 'application/json' } }));
+    } catch (e) {
+        offlineStale = true;
+        console.warn('離線副本沒有更新：', e);
+    }
+}
+
+// 用副本回答一個 GET，形狀和 Worker 一樣；答不出來回 undefined。
+function offlineAnswer(copy, path) {
+    const { data, user } = copy;
+    const url = new URL(path, location.origin);
+    const [, , kind, a, b] = url.pathname.split('/').map(decodeURIComponent);
+    const byId = (rows, id) => rows.find(r => r.id === id) || null;
+    const withCups = s => ({ ...s, cups: data.cupping_session_cups.filter(c => c.session_id === s.id).sort((x, y) => x.position - y.position) });
+    if (kind === 'me') return { user_id: user.id, email: user.email, placesEnabled: false };
+    if (kind === 'shops' && !a) return data.shops;
+    if (kind === 'shops' && b === 'note') return data.shop_notes.find(n => n.shop_id === a) || null;
+    if (kind === 'shops' && b === 'beans') return data.cupping_records.filter(r => r.shop_id === a);
+    if (kind === 'shops' && !b) return byId(data.shops, a);
+    if (kind === 'brew-plans') return a ? byId(data.brew_plans, a) : data.brew_plans;
+    if (kind === 'sessions' && a) {
+        const s = byId(data.cupping_sessions, a);
+        return s && withCups(s);
+    }
+    if (kind !== 'records') return undefined;
+    if (a) return byId(a === 'tasting' ? data.tasting_records : data.cupping_records, b);
+    const type = url.searchParams.get('type') || 'all';
+    const shop = url.searchParams.get('shop');
+    const tag = (rows, _type) => (type === 'all' || type === _type ? rows.map(r => ({ ...r, _type })) : []);
+    const atShop = r => !shop || r.shop_id === shop;
+    return [
+        ...tag(data.cupping_records.filter(atShop), 'cupping'),
+        ...tag(data.tasting_records.filter(atShop), 'tasting'),
+        ...tag(data.cupping_sessions.map(withCups)
+            .map(s => ({ ...s, cups: s.cups.filter(atShop) })).filter(s => !shop || s.cups.length), 'session'),
+    ].sort((x, y) => String(y.created_at || '').localeCompare(String(x.created_at || '')));
+}
+
+function showOfflineBar(savedAt) {
+    let bar = document.getElementById('offline-bar');
+    if (!savedAt) {
+        bar?.remove();
+        return;
+    }
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'offline-bar';
+        bar.className = 'offline-bar';
+        bar.setAttribute('role', 'status');
+        document.body.prepend(bar);
+    }
+    const at = new Date(savedAt);
+    bar.textContent = `目前離線，只能查看。資料是 ${fmtDate(at.toISOString())} ${formatClockTime(at)} 存的。`;
+}
+
+// 連不上時：GET 用副本回答；寫入說清楚原因，畫面上的內容還在，連上再存一次即可。
+async function answerOffline(path, method, error) {
+    if (method !== 'GET') throw Object.assign(error, { userMessage: '目前離線，連上網路後再試一次' });
+    const copy = await readOfflineCopy();
+    const answer = copy && (!state.user || state.user.id === copy.user.id) ? offlineAnswer(copy, path) : undefined;
+    if (answer === undefined) throw error;
+    showOfflineBar(copy.savedAt);
+    return answer;
+}
+
 // ─── Google Places（經 Worker 代理） ─────────────────────────────────────────
 // API key 留在 Worker，不再送進瀏覽器。Worker 會把 REST 的 displayName 與
 // location 攤平成舊 JS SDK 的形狀，所以呼叫端的取值路徑一行都不用改。
@@ -546,8 +670,11 @@ function isGoogleMapsReady() {
     return placesEnabled;
 }
 
-async function placesSearchText(query) {
-    const res = await apiFetch('/api/places/search', { method: 'POST', body: { query } });
+// near：有位置時優先找附近的。只給到小數第 3 位（約 100 公尺）。
+async function placesSearchText(query, near = null) {
+    const round = n => Math.round(n * 1000) / 1000;
+    const body = near ? { query, near: { lat: round(near.lat), lng: round(near.lng) } } : { query };
+    const res = await apiFetch('/api/places/search', { method: 'POST', body });
     return res?.places || [];
 }
 
@@ -685,7 +812,12 @@ function retrySignIn() {
     window.location.reload();
 }
 
-function signOutUser() {
+async function signOutUser() {
+    clearTimeout(offlineTimer);
+    state.user = null; // 還在路上的副本更新看到換人就不寫
+    // 等它結束再刪，否則可能刪完又被寫回來；網路太慢最多等 2 秒。
+    await Promise.race([offlineSaving, new Promise(resolve => setTimeout(resolve, 2000))]);
+    await clearOfflineCopy();
     window.location.assign('/cdn-cgi/access/logout');
 }
 
@@ -4665,6 +4797,45 @@ function renderShopTriggerLabel() {
     renderShopPickerLabel('f-shop-trigger', 'f-shop');
 }
 
+// ─── 附近的店家（#154） ──────────────────────────────────────────────────────
+// 只有按了「找附近的店」才要位置。清單在裝置上排；送給 Google 的座標先四捨五入到約 100 公尺。
+function distanceMeters(a, b) {
+    const rad = d => (d * Math.PI) / 180;
+    const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+        + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+    return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function formatDistance(m) {
+    if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} 公尺`;
+    return `${m < 10_000 ? (m / 1000).toFixed(1) : Math.round(m / 1000)} 公里`;
+}
+
+const hasPosition = p => typeof p?.lat === 'number' && typeof p?.lng === 'number';
+
+// 有座標的依距離由近到遠；沒座標的維持原順序放最後。
+function sortByDistance(shops, here) {
+    return shops
+        .map(shop => ({ shop, meters: hasPosition(shop) ? distanceMeters(here, shop) : null }))
+        .sort((a, b) => (a.meters === null) - (b.meters === null) || (a.meters ?? 0) - (b.meters ?? 0));
+}
+
+function currentPosition() {
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+            reject(Object.assign(new Error('no geolocation'), { userMessage: '這個瀏覽器不支援定位' }));
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+            e => reject(Object.assign(new Error(e.message), {
+                userMessage: e.code === 1 ? '沒有取得定位權限，可以在瀏覽器設定裡開啟' : '抓不到目前位置，請再試一次',
+            })),
+            { timeout: 10_000, maximumAge: 60_000 },
+        );
+    });
+}
+
 // Searchable shop picker modal. Reuses the custom-modal idiom (see openNewRecordPicker)
 // and the same name/location substring filter as the /shops list view.
 //
@@ -4689,6 +4860,9 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
             <div class="modal-body">
                 <input type="search" class="form-control shop-picker-search"
                        placeholder="搜尋店家；找不到會自動查 Google 地圖" autocomplete="off">
+                <button type="button" class="btn btn-sm btn-outline-secondary shop-picker-near">
+                    <i class="bi bi-geo-alt" aria-hidden="true"></i>找附近的店
+                </button>
                 <div class="shop-picker-list"></div>
                 <div class="shop-picker-google" hidden>
                     <div class="shop-picker-google-title">Google 地圖結果</div>
@@ -4704,12 +4878,15 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
     const searchEl = backdrop.querySelector('.shop-picker-search');
     const googleEl = backdrop.querySelector('.shop-picker-google');
     const googleListEl = backdrop.querySelector('.shop-picker-google-list');
+    const googleTitleEl = backdrop.querySelector('.shop-picker-google-title');
+    const nearBtn = backdrop.querySelector('.shop-picker-near');
 
     let googleTimer;
     let googleSeq = 0;          // 只有最新一次查詢的回應可以寫進 DOM
     let lastGoogleQuery = '';   // 同一個關鍵字不重複問 Google
     let googlePlaces = [];      // 目前顯示的候選，索引對應 data-idx
     let creating = false;       // 新增中就擋掉其他列，避免建出兩家店
+    let here = null;            // 按了「找附近的店」才有
 
     const onKey = e => { if (e.key === 'Escape') close(); };
     function close() {
@@ -4745,15 +4922,18 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         } else if (matches.length === 0) {
             html += '<div class="shop-picker-empty">找不到符合的店家。</div>';
         } else {
-            html += matches.map(s => {
+            const ordered = here ? sortByDistance(matches, here) : matches.map(shop => ({ shop, meters: null }));
+            html += ordered.map(({ shop: s, meters }) => {
+                const far = meters === null ? '' : `<span class="shop-picker-distance">${formatDistance(meters)}</span>`;
                 const sel = s.id === currentId ? ' selected' : '';
                 const pin = s.google_place_id ? '<i class="bi bi-geo-alt-fill"></i> ' : '';
                 const loc = s.location ? ` · ${escapeHtml(s.location)}` : '';
-                return `<button type="button" class="shop-picker-list-item${sel}" data-shop-id="${escapeHtml(s.id)}">${pin}${escapeHtml(s.name)}${loc}</button>`;
+                return `<button type="button" class="shop-picker-list-item${sel}" data-shop-id="${escapeHtml(s.id)}">${far}${pin}${escapeHtml(s.name)}${loc}</button>`;
             }).join('');
         }
         listEl.innerHTML = html;
         // 注意傳原始字串而不是 lower-case 過的 query：Places 要收使用者打的原文。
+        if (here && !q) return; // 附近的結果由 findNearby 顯示，清空搜尋字時留著
         scheduleGoogle(q, matches.length);
     };
 
@@ -4783,7 +4963,8 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }, 400);
     }
 
-    async function runGoogleSearch(query) {
+    async function runGoogleSearch(query, nearby = false) {
+        googleTitleEl.textContent = nearby ? '附近、還沒在清單裡的店' : 'Google 地圖結果';
         if (!isGoogleMapsReady()) {
             showGoogleNote('需先設定 Google Maps API key 才能從地圖新增店家。');
             return;
@@ -4792,11 +4973,12 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         lastGoogleQuery = query;
         showGoogleNote('<i class="bi bi-hourglass-split"></i> Google 搜尋中…');
         try {
-            const places = await placesSearchText(query);
+            const places = await placesSearchText(query, here);
             // 使用者已改字或關掉 modal → 這是過期回應，不能蓋掉現在的畫面。
             if (seq !== googleSeq || !document.body.contains(backdrop)) return;
-            googlePlaces = places || [];
-            renderGoogleResults();
+            const known = new Set(state.shops.map(s => s.google_place_id));
+            googlePlaces = nearby ? (places || []).filter(p => !known.has(p.id)) : places || [];
+            renderGoogleResults(nearby);
         } catch (err) {
             if (seq !== googleSeq || !document.body.contains(backdrop)) return;
             lastGoogleQuery = '';   // 失敗不算查過，讓使用者能再試一次
@@ -4805,9 +4987,11 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }
     }
 
-    function renderGoogleResults() {
+    function renderGoogleResults(nearby = false) {
         if (googlePlaces.length === 0) {
-            showGoogleNote('<i class="bi bi-inbox"></i> Google 地圖也找不到這家店。');
+            showGoogleNote(nearby
+                ? '附近沒有其他找得到的店。'
+                : '<i class="bi bi-inbox"></i> Google 地圖也找不到這家店。');
             return;
         }
         googleListEl.innerHTML = googlePlaces.map((p, i) => {
@@ -4816,7 +5000,8 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
             return `
                 <button type="button" class="bf-option shop-picker-google-item" data-idx="${i}">
                     <div>
-                        <div class="bf-option-name">${escapeHtml(p.displayName || '')}${badge}</div>
+                        <div class="bf-option-name">${escapeHtml(p.displayName || '')}${badge}${here && hasPosition(p.location)
+                ? `<span class="shop-picker-distance">${formatDistance(distanceMeters(here, p.location))}</span>` : ''}</div>
                         <div class="bf-option-addr">${escapeHtml(p.formattedAddress || '')}</div>
                     </div>
                 </button>`;
@@ -4869,7 +5054,25 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }
     }
 
+    async function findNearby() {
+        nearBtn.disabled = true;
+        try {
+            const found = await currentPosition();
+            if (!document.body.contains(backdrop)) return;
+            here = found;
+            searchEl.value = '';
+            renderList('');
+            listEl.scrollTop = 0;
+            if (isGoogleMapsReady()) await runGoogleSearch('咖啡店', true);
+        } catch (e) {
+            showFailureToast('定位', e);
+        } finally {
+            nearBtn.disabled = false;
+        }
+    }
+
     renderList('');
+    nearBtn.addEventListener('click', findNearby);
 
     searchEl.addEventListener('input', e => renderList(e.target.value.trim()));
     listEl.addEventListener('click', e => {
@@ -7645,4 +7848,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     renderRoute();
     bootRequests.clear(); // 第一頁沒用到的就丟掉，免得之後拿到舊資料
+    scheduleOfflineRefresh(3000);
+    // 連回來就重畫唯讀頁面；表單不動，免得洗掉打到一半的內容。
+    window.addEventListener('online', () => {
+        showOfflineBar(null);
+        if (!state.currentForm) renderRoute();
+    });
 });
