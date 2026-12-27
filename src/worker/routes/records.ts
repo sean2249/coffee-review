@@ -17,12 +17,9 @@ export const recordTable = (type: string): RecordTable => {
 
 const routes = new Hono<AppEnv>();
 
-// 取代前端三個平行查詢 + 前端合併。欄位投影必須與舊的 PostgREST select 逐字相同：
-// 列表卡片只認這些鍵，而 evaluations / observation 體積大，只有店家頁的常見風味
-// 需要，所以維持 withEvaluations 旗標。
-// withSearch：記錄列表的全文搜尋在前端比對，需要的文字欄位（標題、處理法、備註…）
-// 只在有搜尋字時才帶；風味 / 觀察在 evaluations / observation 裡，所以它也隱含
-// withEvaluations。沒帶旗標時投影與上面完全相同。
+// 記錄列表。預設只帶卡片要用的欄位；evaluations / observation 體積大，算風味時才帶（withEvaluations）。
+// withSearch：全文搜尋在前端比對，有搜尋字時才帶要比對的文字欄位（隱含 withEvaluations）。
+// withBrew：豆子資訊與沖煮參數。shop：只要連到這家店的。
 routes.get('/api/records', async (c) => {
     const type = c.req.query('type') ?? 'all';
     if (!['all', 'cupping', 'tasting', 'session'].includes(type)) {
@@ -74,7 +71,7 @@ routes.get('/api/records', async (c) => {
     }
 
     const merged = (await Promise.all(tasks)).flat();
-    // 與舊版相同的排序：字串比較，所以 created_at 的格式必須一致（見 migration 註解）。
+    // 字串比較，所以 created_at 的格式必須一致（見 migration 註解）。
     merged.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
     return c.json(merged);
 });
@@ -84,8 +81,7 @@ routes.get('/api/records/:type/:id', async (c) => {
     const row = await c.env.DB.prepare(`select * from ${table} where id = ?1 and user_id = ?2`)
         .bind(c.req.param('id'), c.get('userId'))
         .first<Row>();
-    // 找不到回 200 null，對應原本的 .maybeSingle()：前端已經處理 null，
-    // 不必為了 404 在 app.js 多一層狀態碼判斷。
+    // 找不到（含別人的）回 200 null，前端不必多判斷狀態碼。
     return c.json(rowToDto(table, row));
 });
 
@@ -139,8 +135,7 @@ async function listSessionsWithCups(
     }));
 }
 
-// id / user_id / created_at 由 Worker 蓋上。前端不再送 user_id（stampUserId 已刪），
-// 但就算送了也會被白名單濾掉。
+// id / user_id 由 Worker 蓋上；前端送的會被白名單濾掉。
 routes.post('/api/records/:type', async (c) => {
     const table = recordTable(c.req.param('type'));
     const values = pick(table, await readJson(c), recordCols(table));

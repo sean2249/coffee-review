@@ -15,7 +15,10 @@
      #/cards               風味練習（閃卡）
      #/compare/<a>/<b>     比較兩筆，<a> = cupping-<id> 或 tasting-<id>
      #/beans[/<豆名>]       我的豆子：同一支豆的所有記錄
+     #/plans[/<id>[/edit]] 沖煮計劃；#/plans/new[?from=<id>] 新增或複製
      #/plans/<id>/brew     照著計劃沖（計時）
+     #/me                  設定
+     #/stats               我的數據
    ========================================================================== */
 
 // ─── Tier definitions ────────────────────────────────────────────────────────
@@ -304,7 +307,7 @@ const state = {
     suggest: { origins: [], processes: [], methods: [], beans: [], items: [] },
     suggestLoaded: false,
     suggestGen: 0,      // 每次失效 +1；請求期間被失效就不把 suggestLoaded 設回 true
-    user: null,         // 目前登入者（Supabase session user）或 null
+    user: null,         // { id, email }（/api/me），還不知道是誰時是 null
 };
 
 const COMMON_COUNTRIES = [
@@ -533,8 +536,8 @@ async function apiFetch(path, { method = 'GET', body, keepalive = false, fresh =
     if (!identityFromCopy) showOfflineBar(null);
     if (method !== 'GET') scheduleOfflineRefresh();
     if (identityFromCopy && path !== '/api/me') onBackOnline();
-    // 需要重新登入：重新載入整頁，讓瀏覽器走完 Access 的流程 —— 這取代了原本的
-    // token refresh。403 是 Access 的「你不在 allow-list」頁，同樣只能重走一次。
+    // 需要重新登入：重新載入整頁，讓瀏覽器走完 Access 的流程。403 是 Access 的「你不在
+    // allow-list」頁，同樣只能重走一次。
     if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
         await clearOfflineCopy(); // 登入過期：重新登入後會再存一份
         if (shouldReloadForAuth()) window.location.reload();
@@ -543,8 +546,7 @@ async function apiFetch(path, { method = 'GET', body, keepalive = false, fresh =
     if (res.status === 204) return null;
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
-        // code 是 Worker 把 D1 的 constraint 錯誤轉譯回來的 Postgres SQLSTATE
-        // （23505 / 23503），所以呼叫端既有的判斷完全不用改。
+        // code：23505 = 重複（unique）、23503 = 還有別的資料連著（foreign key）。
         throw Object.assign(new Error(payload.error || res.statusText), {
             code: payload.code,
             status: res.status,
@@ -719,13 +721,13 @@ async function onBackOnline() {
     await initAuth();
     const { parts } = parseHash();
     const busy = state.currentForm || ['new', 'plans'].includes(parts[0]) || parts[2] === 'edit';
+    // eslint-disable-next-line local/guard-after-await -- 就是要重畫「現在」這一頁，busy 已排除會丟內容的頁面
     if (!busy) renderRoute();
     scheduleOfflineRefresh();
 }
 
 // ─── Google Places（經 Worker 代理） ─────────────────────────────────────────
-// API key 留在 Worker，不再送進瀏覽器。Worker 會把 REST 的 displayName 與
-// location 攤平成舊 JS SDK 的形狀，所以呼叫端的取值路徑一行都不用改。
+// API key 只在 Worker。回來的地點已經攤平：displayName 是字串、location 是 { lat, lng }。
 let placesEnabled = false;
 function isGoogleMapsReady() {
     return placesEnabled;
@@ -744,14 +746,13 @@ function placesDetails(placeId) {
 }
 
 // ─── API layer ───────────────────────────────────────────────────────────────
-// 擁有者（user_id / created_by）一律由 Worker 從 Access 的身分蓋上，前端不再送，
-// 送了也會被白名單濾掉 —— RLS 消失之後，這就是「不信任 client」的落實方式。
+// 擁有者（user_id / created_by）由 Worker 從登入身分蓋上；前端送了也會被白名單濾掉。
 const api = {
     listShops() {
         return apiFetch('/api/shops');
     },
 
-    // 找不到時回 null（Worker 回 200 null，對應原本的 .maybeSingle()）。
+    // 找不到時是 null（Worker 回 200 null）。
     getShop(id) {
         return apiFetch(`/api/shops/${enc(id)}`);
     },
@@ -768,12 +769,11 @@ const api = {
         return apiFetch(`/api/shops/${enc(id)}`, { method: 'DELETE' });
     },
 
-    // withEvaluations：多拉 evaluations / observation（體積大），場次內嵌的杯也一起。
-    // 只有店家頁的常見風味需要；記錄列表、店家列表不必為了用不到的欄位多下載。
+    // withEvaluations：多拉 evaluations / observation（體積大），場次內嵌的杯也一起。算風味才需要。
     // withSearch：記錄列表有搜尋字時才帶，多拉全文搜尋要比對的文字欄位（隱含 withEvaluations）。
-    // 三種類型的合併與排序都在 Worker 做。
     // withBrew：多拉豆子資訊與沖煮參數（我的豆子、口味偏好）。
     // shopId：只要連到這家店的（場次只帶連到這家店的杯）。
+    // 三種類型的合併與排序都在 Worker 做。
     listRecords({ type = 'all', withEvaluations = false, withSearch = false, withBrew = false, shopId = null } = {}) {
         const qs = new URLSearchParams({ type });
         if (withEvaluations) qs.set('withEvaluations', '1');
@@ -804,9 +804,8 @@ const api = {
         return apiFetch(`/api/sessions/${enc(id)}`, { fresh });
     },
 
-    // 新增與編輯共用。場次與杯的 id 都由前端產生，整個請求是可重送的：任何一步
-    // 失敗（含「寫入成功但回應遺失」），按儲存重試即可收斂。cups 至少一杯。
-    // Worker 端是一個交易，所以失敗不會留下半截場次（舊版的 isNew 補償因此消失）。
+    // 新增與編輯共用。場次與杯的 id 都由前端產生，Worker 端是一個交易：失敗（含「寫入成功但
+    // 回應遺失」）不會留下半截場次，按儲存重送即可。cups 至少一杯。
     saveSession(id, session, cups, { keepalive } = {}) {
         return apiFetch(`/api/sessions/${enc(id)}`, { method: 'PUT', body: { session, cups }, keepalive });
     },
@@ -1819,6 +1818,7 @@ async function viewBrewPlanForm(root, { planId = null, fromId = null } = {}) {
 }
 
 function mountBrewPlanForm(root, { planId, draft }) {
+    const isCurrent = captureRoute();
     const isNew = !planId;
     const open = new Set();
     let errors = [];
@@ -1964,7 +1964,7 @@ function mountBrewPlanForm(root, { planId, draft }) {
         try {
             await api.deleteBrewPlan(planId);
             showToast('已刪除');
-            navigate('/plans');
+            if (isCurrent()) navigate('/plans');
         } catch (e) {
             showFailureToast('刪除', e);
         }
@@ -1986,7 +1986,7 @@ function mountBrewPlanForm(root, { planId, draft }) {
             const body = brewPlanPayload(draft);
             const saved = isNew ? await api.createBrewPlan(body) : await api.updateBrewPlan(planId, body);
             showToast('已儲存');
-            navigate(`/plans/${saved?.id || planId}`);
+            if (isCurrent()) navigate(`/plans/${saved?.id || planId}`);
         } catch (err) {
             if (err.code === '23505') {
                 errors = [{ field: 'name', message: '已有同名計劃' }];
@@ -3324,8 +3324,7 @@ function renderShopNoteLinkCard(r) {
         </div>`;
 }
 
-// 店家體驗的唯讀渲染。吃的是 coffee.shop_notes 的一列（不再是品鑑記錄），
-// 由店家頁使用。回傳空字串代表這份筆記還沒填任何體驗欄位。
+// 店家體驗的唯讀渲染，吃 shop_notes 的一列。空字串 = 這份筆記還沒填任何體驗欄位。
 function renderShopNoteSections(n) {
     if (!n) return '';
     const notesP = s => s ? `<p class="detail-tag-notes">${escapeHtml(s)}</p>` : '';
@@ -4828,6 +4827,7 @@ async function onLeaveLinkClick(e) {
     if (!(await askFormLeave(guard))) return;
     formLeaveGuard = null;
     // navigate：對話框開著時若已按上一頁到同一個 hash，就不會有 hashchange，得自己畫。
+    // eslint-disable-next-line local/guard-after-await -- 等的是使用者自己按「離開」
     navigate(target.slice(1));
 }
 
@@ -4840,6 +4840,7 @@ async function onHashChange() {
         if (!(await askFormLeave(guard))) return;
     }
     formLeaveGuard = null;
+    // eslint-disable-next-line local/guard-after-await -- 等的是使用者自己按「離開」，畫的是現在的網址
     renderRoute();
 }
 
@@ -5084,7 +5085,9 @@ function clearItemCats() {
 }
 
 // ─── Import existing bean (per shop) ─────────────────────────────────────────
+let importBeanSeq = 0;
 async function refreshImportBeanForShop(mode, shopId) {
+    const seq = ++importBeanSeq;
     const block = document.querySelector(`[data-import-bean="${mode}"]`);
     const sel = document.getElementById(`f-import-bean-${mode}`);
     if (!block || !sel) return;
@@ -5103,9 +5106,10 @@ async function refreshImportBeanForShop(mode, shopId) {
         beans = await apiFetch(`/api/shops/${enc(shopId)}/beans`);
     } catch (e) {
         console.warn('refreshImportBeanForShop failed:', e);
-        block.hidden = true;
+        if (seq === importBeanSeq) block.hidden = true;
         return;
     }
+    if (seq !== importBeanSeq) return; // 途中換了店家：較慢的那份不能混進來
 
     // Exclude the record being edited first — otherwise it could "claim" its
     // bean's signature in the dedupe pass below, hiding older duplicates and
@@ -5439,8 +5443,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         const known = state.shops.find(s => s.google_place_id === place.id);
         if (known) { pick(known.id); return; }
 
-        // location 是 Worker 攤平過的 { lat, lng } 純數字（Places REST 原本是
-        // { latitude, longitude }），所以這裡直接取值。
+        // location 是 Worker 攤平過的 { lat, lng }。
         const addrEl = btn.querySelector('.bf-option-addr');
         const addrText = addrEl ? addrEl.textContent : '';
         creating = true;
@@ -6185,8 +6188,7 @@ function sectionTitle(icon, label, multi = false) {
     </div>`;
 }
 
-// 店家體驗編輯器（環境/設施/風格/材質/服務/餐點/飲料）。原本掛在品鑑表單裡，
-// 現在店家體驗屬於「我對這家店」而非「這次喝的那杯」，改由店家頁掛載。
+// 店家體驗編輯器：屬於「我對這家店」，不屬於某一次品鑑。店家頁和品鑑表單都會掛載。
 function initTagSections(root) {
     if (!root) return;
     root.innerHTML = `
@@ -6315,9 +6317,8 @@ function setScaleValue(key, val) {
 }
 
 // ─── 品鑑表單裡的店家筆記 ───────────────────────────────────────────────────
-// 品鑑一定綁店家，而店家體驗（環境 / 設施 / 服務⋯）存在 coffee.shop_notes。
-// 在表單就地掛一份編輯器：沒填過就展開讓使用者當場補，填過就收合，只提示以前
-// 記過什麼。存記錄時有改才寫回 —— 沒動過就不留一筆空筆記。
+// 品鑑一定綁店家，店家體驗存在 shop_notes。在表單就地掛一份編輯器：沒填過就展開，填過就收合。
+// 存記錄時有改才寫回，沒動過就不留一筆空筆記。
 const formShopNote = { shopId: null, baseline: null };
 
 // 初始收合狀態靠 class 設定（.collapse.show + 按鈕的 collapsed / aria）；
@@ -6682,8 +6683,7 @@ function buildFormPayload(mode) {
         item_ordered: document.getElementById('f-item_ordered').value.trim() || null,
         bean_name: document.getElementById('f-tasting-bean').value.trim() || null,
         bean_type: getBeanType('tasting') || null,
-        // v5 起店家體驗（環境/設施/風格/材質/服務/餐點/飲料）不再存在品鑑記錄裡，
-        // 改存到 coffee.shop_notes（每人每店一筆）。
+        // 店家體驗不在品鑑記錄裡，存在 shop_notes（每人每店一筆）。
         notes: notes || null,
         schema_version: ev.schema_version,
         ...ev,
@@ -6783,7 +6783,8 @@ async function submitForm() {
 
 async function deleteCurrentRecord() {
     if (!state.currentForm || !state.currentForm.recordId) return;
-    const { mode, recordId } = state.currentForm;
+    const form = state.currentForm;
+    const { mode, recordId } = form;
     const display = mode === 'cupping'
         ? (document.getElementById('f-cupping-bean').value.trim() || '此沖煮記錄')
         : (document.getElementById('f-item_ordered').value.trim()
@@ -6799,7 +6800,7 @@ async function deleteCurrentRecord() {
     try {
         await api.deleteRecord(mode, recordId);
         showToast('✓ 已刪除');
-        navigate('/records');
+        if (state.currentForm === form) navigate('/records');
     } catch (e) {
         showFailureToast('刪除', e);
     }
@@ -6853,8 +6854,7 @@ function applyRecordToForm(mode, r) {
         set('f-tasting-bean', r.bean_name || '');
         // Legacy tasting rows have no bean_type — leave empty so the user picks one on edit.
         setBeanType('tasting', r.bean_type || '');
-        // 店家體驗欄位已搬到 shop_notes：不在記錄的 payload 裡，改由店家筆記卡
-        // 依 shop_id 自行載入（沒填過展開、填過收合）。
+        // 店家體驗由店家筆記卡依 shop_id 自行載入。
         refreshFormShopNote(shopSel.value);
     }
 
@@ -6950,8 +6950,8 @@ function writeCupToForm(c) {
     loadScoring(c);
 }
 
-// 由後往前逐杯 write → sync：補齊 key 集合（批次 upsert 需要每杯 key 一致）並正規化
-// jsonb key 順序（否則「只切分頁」也會被當成修改，自動暫存會多送一次），最後回到原本那一杯。
+// 由後往前逐杯 write → sync：每杯補成同一組 key、同樣的 key 順序，否則「只切分頁」也會被當成
+// 修改，自動暫存會多送一次。最後回到原本那一杯。
 // 呼叫前目前這杯要已經 sync 過（或 cups 是剛換上的整批資料）。
 function normalizeCups() {
     const f = state.currentForm;
@@ -7614,7 +7614,7 @@ async function deleteCurrentSession() {
     try {
         await queueSessionWrite(form, () => api.deleteSession(form.recordId));
         showToast('✓ 已刪除');
-        navigate('/records');
+        if (state.currentForm === form) navigate('/records');
     } catch (e) {
         form.closing = closingAfterFailure(e);
         showFailureToast('刪除', e);
@@ -7720,14 +7720,13 @@ function renderSessionCupDetail(c) {
 }
 
 // ─── Google Places 同步 ─────────────────────────────────────────────────────
-// coffee.shops 是 Google Places 的投影，快取的內容有保存期限：
+// shops 是 Google Places 的投影，快取的內容有保存期限：
 //
 //   * Places 內容（name / location / lat / lng）依條款最多快取 30 天
 //   * place_id 可永久保存，但 Google 建議超過 12 個月要 refresh 一次（id 會退役）
 //
-// 這裡只有一條路徑：用既有的 place_id 重抓完整 Place Details。它同時解掉兩件事
-// —— 內容被刷新，而且每跑一次就等於驗證了一次 place_id，所以 30 天的內容刷新
-// 已經涵蓋 12 個月的 id 健檢，不需要第二條程式路徑。
+// 用既有的 place_id 重抓完整 Place Details 就同時解掉兩件事：內容被刷新，也驗證了
+// 一次 place_id，所以不需要另一條 12 個月的檢查。
 const SHOP_CONTENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 // google_data_fetched_at 是由瀏覽器寫的（new Date().toISOString()），所以它是
@@ -7772,6 +7771,7 @@ async function fetchShopFromGoogle(shop) {
 // 手動按鈕：按了就同步，沒有確認 dialog。成功不特別通知（新資料會直接反映在
 // 畫面上），只有失敗才跳 toast。
 async function resyncShopFromGoogle(shop, btn) {
+    const isCurrent = captureRoute();
     const restore = btn ? btn.innerHTML : null;
     if (btn) {
         btn.disabled = true;
@@ -7780,7 +7780,7 @@ async function resyncShopFromGoogle(shop, btn) {
     try {
         await fetchShopFromGoogle(shop);
         await refreshShopsCache();
-        renderRoute();   // 重繪即是回饋：有變更就會直接看到
+        if (isCurrent()) renderRoute();   // 重繪即是回饋：有變更就會直接看到
     } catch (err) {
         if (btn) {
             btn.disabled = false;
@@ -7829,8 +7829,7 @@ async function viewShopsList(root) {
             <div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>
         </div>`;
 
-    // 選到既有店家 = 使用者其實在「找店」，直接帶他去那家店的頁面；剛建立的才
-    // 維持原本的流程：重繪清單，順手問要不要記一筆。
+    // 選到既有店家 = 在找店，直接去那家店的頁面；剛建立的重繪清單，順手問要不要記一筆。
     const onShopPicked = (id, created) => {
         if (created) {
             renderRoute();
@@ -8139,6 +8138,7 @@ function mountShopNoteCard(host, shopId, note, { readOnly = false } = {}) {
             try {
                 const saved = await api.upsertShopNote(shopId, buildShopNotePayload());
                 showToast('✓ 已儲存筆記');
+                if (!host.isConnected) return; // 存的時候已經換頁
                 mountShopNoteCard(host, shopId, saved);
             } catch (e) {
                 saveBtn.disabled = false;
@@ -8230,7 +8230,7 @@ async function viewShopDetail(root, shopId) {
             resyncShopFromGoogle(shop, e.currentTarget));
         mountShopNoteCard(document.getElementById('shop-note-host'), shopId, shopNote, { readOnly: noteReadOnly });
         document.getElementById('shop-delete').addEventListener('click', async () => {
-            // FK 已改成 RESTRICT：有記錄的店家 DB 會直接擋下，不再連坐刪除任何人的記錄。
+            // 有記錄的店家刪不掉（FK 是 RESTRICT），先在這裡說清楚原因。
             if (records.length > 0) {
                 showErrorToast(`「${shop.name}」還有 ${records.length} 筆記錄，請先刪掉記錄再刪店家`);
                 return;
@@ -8246,9 +8246,9 @@ async function viewShopDetail(root, shopId) {
                 await api.deleteShop(shopId);
                 await refreshShopsCache();
                 showToast('✓ 已刪除店家');
-                navigate('/shops');
+                if (isCurrent()) navigate('/shops');
             } catch (e) {
-                // 23503 = FK violation：別人（RLS 讓我們看不到）的記錄還連著這家店。
+                // 23503 = FK violation：別人的記錄還連著這家店（自己看不到別人的）。
                 if (e.code === '23503') {
                     showErrorToast('這家店還有其他人的記錄連著，無法刪除');
                 } else {
@@ -8266,7 +8266,7 @@ async function viewShopDetail(root, shopId) {
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────
-// 舊版的表單草稿存在 localStorage，功能移除後清掉，不讓舊資料永遠留著。
+// 清掉很早以前的草稿 key；現在的暫存用 DRAFT_PREFIX。
 function purgeLegacyDrafts() {
     try {
         const keys = [];
@@ -8284,8 +8284,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!location.hash) location.hash = '#/records';
     const root = document.getElementById('app');
     if (root) root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>載入中…</div>';
-    // 必須等 session 還原完才首次 render：RLS 收緊後 state.user 為 null 會被當成未登入，
-    // 提前 render 會讓已登入者開場看到「請先登入」。
+    // 等知道是誰才畫第一頁，否則已登入的人會先看到「請先登入」。
     warmBoot();
     await initAuth();
     authBootstrapped = true;
@@ -8299,6 +8298,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (document.visibilityState === 'hidden') autosaveSession({ keepalive: true });
         if (document.visibilityState === 'hidden') saveFormDraft();
     });
+    // eslint-disable-next-line local/guard-after-await -- 開機後的第一次繪製
     renderRoute();
     bootRequests.clear(); // 第一頁沒用到的就丟掉，免得之後拿到舊資料
     scheduleOfflineRefresh(3000);

@@ -95,7 +95,7 @@ serve the other.
   `tierFromScore`). The 8 adjustment values use the same tiers for their colors
   (`adjustmentTier`: −1 F, 0 D, 0.5 C, 1 B, 1.5 A, 2 S, ≥ 2.5 SS).
 - On-screen wording: 分數 (never "CoE"); 「瑕疵」 only in 杯測. Field / code names
-  (`coe_total`, `coeState`, …) stay.
+  (`coe_total`, …) stay.
 - The 沖煮 / 品鑑 form no longer records 負面風味: no `defects` / `defects_tags` input, and
   the payload omits both (DB defaults). The form keeps 最終備註 in its own 「備註」 card. Old
   records' `defects` still show on the detail page as 「負面風味」.
@@ -249,8 +249,8 @@ from stored ids.
 **State** (`state` in app.js): in-memory only. `state.user` is `{ id, email }` from
 `/api/me` — Access's application token carries no name or avatar, so the account page is
 email-only. `state.shops` is a cache plus a `shopsLoaded` flag so that `shopName(id)`
-doesn't mislabel transient fetch failures as "已刪除店家". CoE selection lives in
-`coeState`; flavor-wheel selections in `wheelState` (keyed by container id —
+doesn't mislabel transient fetch failures as "已刪除店家". The scoring in progress lives in
+`adjustState`; flavor-wheel selections in `wheelState` (keyed by container id —
 `wheelState.clear()` on each route transition).
 
 ## Offline copy

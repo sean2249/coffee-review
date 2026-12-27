@@ -1,7 +1,5 @@
-// 陣列與 jsonb 欄位的編解碼。欄位清單在 src/shared/json-columns.js，與一次性
-// 遷移腳本共用。編解碼只發生在這裡：Worker 回給前端的形狀與 PostgREST 完全相同
-//（陣列就是陣列、物件就是物件），所以 app.js 讀 record.defects_tags /
-// note.facilities 完全不用改。
+// 陣列與物件欄位在 D1 存成 JSON 文字，編解碼只發生在這裡：API 進出的永遠是真的陣列與物件。
+// 欄位清單在 src/shared/json-columns.js。
 import { JSON_ARRAY_COLS as ARRAYS, JSON_OBJECT_COLS as OBJECTS } from '../../shared/json-columns.js';
 
 export type Table =
