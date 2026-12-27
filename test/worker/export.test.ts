@@ -26,7 +26,8 @@ it('只有自己的資料：別人的記錄、場次、杯、筆記、計劃和�
     const data = JSON.parse(text) as Export;
     expect(text).not.toContain('theirs');
     expect(text).not.toContain(OTHER_ID);
-    expect(text).not.toContain(OWNER_ID);
+    expect(data.user_id).toBe(OWNER_ID);
+    expect(data.cupping_records[0]).not.toHaveProperty('user_id');
     for (const [table, id] of [['cupping_records', 'c-mine'], ['tasting_records', 't-mine'], ['cupping_sessions', 's-mine'],
         ['cupping_session_cups', 'k-mine'], ['shop_notes', 'n-mine'], ['brew_plans', 'p-mine']]) {
         expect(data[table].map((r) => r.id), table).toEqual([id]);

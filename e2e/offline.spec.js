@@ -29,10 +29,15 @@ test('斷線後重新開啟：列表與單筆都看得到，標明離線；登�
 test('找附近的店：依距離排', async ({ page, context }) => {
     await context.grantPermissions(['geolocation']);
     await context.setGeolocation({ latitude: 25.04, longitude: 121.5 });
+    // 假店家沒有座標：讓 API 回兩家有座標的，遠的排前面
+    await page.route('**/api/shops', r => r.fulfill({ json: [
+        { id: 'far', name: '測試咖啡 遠', lat: 25.1, lng: 121.6 }, { id: 'near', name: '測試咖啡 近', lat: 25.041, lng: 121.5 }] }));
     await page.goto('/#/new/cupping');
     await expect(page.locator('#f-shop-trigger')).toContainText('不指定'); // 店家清單讀完了
     await page.locator('#f-shop-trigger').click();
     await page.getByRole('button', { name: '找附近的店' }).click();
     await expect(page.locator('.shop-picker-near')).toBeEnabled();
-    await expect(page.locator('.shop-picker-list-item').last()).toContainText('測試咖啡');
+    await expect(page.locator('.shop-picker-list-item').nth(1)).toContainText('測試咖啡 近');
+    await expect(page.locator('.shop-picker-list-item').last()).toContainText('測試咖啡 遠');
+    await expect(page.locator('.shop-picker-distance').first()).toContainText('公尺');
 });

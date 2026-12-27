@@ -254,9 +254,17 @@ doesn't mislabel transient fetch failures as "已刪除店家". CoE selection li
 `saveOfflineCopy` (app.js, #148) stores `GET /api/export` in the Cache API (`coffee-offline`,
 separate from the service worker's caches, which only clean up `coffee-review-*`). When `fetch`
 rejects, `apiFetch` answers GETs from it through `offlineAnswer`, in the Worker's shapes, and shows
-`#offline-bar`; writes fail with a message. It is refreshed after boot when over an hour old and
-after every write, deleted on sign-out and when another user signs in. A new GET endpoint that a
-read-only page needs gets a branch in `offlineAnswer`.
+`#offline-bar`; writes fail with a message.
+
+- **A screen that edits reads with `{ fresh: true }`**, which never uses the copy: saving from an
+  old copy would overwrite newer data on the server. A new edit screen must do the same.
+- Refreshed a few seconds after boot when over an hour old or marked stale (every write marks it
+  before it is sent), and after writes. Stored only when the export's `user_id` is this tab's user.
+- Not used after 7 days without a refresh. Deleted on sign-out (all tabs), when another user signs
+  in, and when Access says the session expired.
+- Before the user is known, only `/api/me` is answered (`identityFromCopy`); the first online
+  response re-checks the identity. `onBackOnline` redraws read-only pages only.
+- A new GET endpoint that a read-only page needs gets a branch in `offlineAnswer`.
 
 ## Google Places proxy
 
