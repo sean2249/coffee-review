@@ -14,7 +14,7 @@
     // Cloudflare Access 的第二入口，整個資料庫在那個網址底下是公開的。
     "routes": [{ "pattern": "coffee.kiwi-walk.com", "custom_domain": true }],
     "workers_dev": false,
-    // 每個版本的預覽網址也在 workers.dev 上，同樣繞過 Access。不寫的話沿用後台的設定。
+    // 自訂域名是唯一入口，版本預覽網址也關閉。
     "preview_urls": false,
 
     // 前端沒有 build step，public/ 就是原始檔。run_worker_first 讓 Worker 只看見
