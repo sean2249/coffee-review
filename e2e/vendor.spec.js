@@ -12,6 +12,7 @@ test('不連外部網站也畫得出來：樣式、圖示、卡片收合', async
     await toggle.click();
     await expect(body).toBeHidden();
     expect(await page.locator('.card').first().evaluate(el => getComputedStyle(el).display)).toBe('flex');
-    expect(await page.evaluate(() => document.fonts.check('16px bootstrap-icons', '\uf52a'))).toBe(true);
+    const icons = () => [...document.fonts].filter(f => f.family.includes('bootstrap-icons') && f.status === 'loaded').length;
+    await expect.poll(() => page.evaluate(icons)).toBe(1);
     expect(outside).toEqual([]);
 });
