@@ -22,6 +22,10 @@ section for the area you are about to change.
 | `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
 | `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
 
+On each route change `announceRoute` sets `document.title` and the hidden `<h1 id="page-title">` and
+moves focus there, so screen readers announce the page. A new route needs a title in `pageTitle`.
+`e2e/a11y.spec.js` runs axe on every page and dialog: add new ones to its lists.
+
 Every data route is gated by `renderAccessGate(root)`: it renders the sign-in prompt when
 `state.user` is null and returns `true`, so the caller bails before issuing any query.
 Access already blocks unauthenticated traffic at the edge, so that branch only happens

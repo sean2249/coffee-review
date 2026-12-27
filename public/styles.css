@@ -3082,3 +3082,12 @@ a.brew-plan-ref .brew-plan-summary-name { color: var(--accent); flex: 1; }
 .draft-offer { padding: 0.8rem 1rem; }
 .draft-offer p { margin: 0 0 0.4rem; }
 .shop-card-stats .tier-badge { font-size: 0.82rem; }
+
+/* ───── 減少動態（系統設定） ───────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

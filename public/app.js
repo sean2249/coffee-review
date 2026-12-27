@@ -965,10 +965,10 @@ function installRowMarkup(install) {
     if (!install) return '';
     let detail = '';
     if (install === 'installed') {
-        detail = '<span class="account-row-end"><i class="bi bi-check-circle me-1"></i>已安裝</span>';
+        detail = '<span class="account-row-end"><i class="bi bi-check-circle me-1" aria-hidden="true"></i>已安裝</span>';
     } else if (install === 'prompt') {
         detail = `<button type="button" class="btn btn-sm btn-outline-primary account-row-end" id="account-install-btn">
-            <i class="bi bi-download me-1"></i>安裝
+            <i class="bi bi-download me-1" aria-hidden="true"></i>安裝
         </button>`;
     }
     const iosHint = install === 'ios'
@@ -976,7 +976,7 @@ function installRowMarkup(install) {
             <i class="bi bi-box-arrow-up" aria-hidden="true"></i>，再選「加入主畫面」。</p>`
         : '';
     return `<div class="list-group-item account-row">
-        <div class="account-row-main"><i class="bi bi-phone"></i>加入主畫面${detail}</div>
+        <div class="account-row-main"><i class="bi bi-phone" aria-hidden="true"></i>加入主畫面${detail}</div>
         ${iosHint}
     </div>`;
 }
@@ -990,7 +990,7 @@ const THEME_OPTIONS = [['auto', '自動'], ['light', '淺色'], ['dark', '深色
 function themeRowMarkup(theme) {
     if (!theme) return '';
     return `<div class="list-group-item account-row">
-        <div class="theme-row"><i class="bi bi-circle-half"></i><span id="theme-label">外觀</span>
+        <div class="theme-row"><i class="bi bi-circle-half" aria-hidden="true"></i><span id="theme-label">外觀</span>
             <div class="stats-toggle" role="group" aria-labelledby="theme-label">${THEME_OPTIONS.map(([id, label]) =>
         `<button type="button" class="stats-toggle-btn" data-theme-pref="${id}" aria-pressed="${id === theme}">${label}</button>`).join('')}</div>
         </div>
@@ -1001,29 +1001,29 @@ function themeRowMarkup(theme) {
 function accountMarkup({ user, install = null, theme = null }) {
     if (!user) {
         return `<div class="card account-card"><div class="card-body text-center">
-            <i class="bi bi-person-circle account-avatar-placeholder"></i>
-            <h3 class="card-title">設定</h3>
+            <i class="bi bi-person-circle account-avatar-placeholder" aria-hidden="true"></i>
+            <h2 class="card-title">設定</h2>
             <p class="text-muted">尚未取得登入身分，重新載入即可。</p>
             <button type="button" class="btn btn-primary" id="account-signin">
-                <i class="bi bi-arrow-clockwise me-2"></i>重新載入
+                <i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>重新載入
             </button>
         </div></div>`;
     }
     const email = user.email || '';
     return `<div class="card account-card"><div class="card-body text-center">
-        <i class="bi bi-person-circle account-avatar-placeholder"></i>
-        <h3 class="card-title">設定</h3>
+        <i class="bi bi-person-circle account-avatar-placeholder" aria-hidden="true"></i>
+        <h2 class="card-title">設定</h2>
         ${email ? `<p class="text-muted account-email mb-0">${escapeHtml(email)}</p>` : ''}
     </div></div>
     <div class="list-group account-list">
         <a class="list-group-item list-group-item-action account-row" href="#/stats">
-            <div class="account-row-main"><i class="bi bi-bar-chart-line"></i>我的數據<i class="bi bi-chevron-right account-row-end"></i></div>
+            <div class="account-row-main"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>我的數據<i class="bi bi-chevron-right account-row-end" aria-hidden="true"></i></div>
         </a>
         <a class="list-group-item list-group-item-action account-row" href="#/beans">
-            <div class="account-row-main"><i class="bi bi-cup-hot"></i>我的豆子<i class="bi bi-chevron-right account-row-end"></i></div>
+            <div class="account-row-main"><i class="bi bi-cup-hot" aria-hidden="true"></i>我的豆子<i class="bi bi-chevron-right account-row-end" aria-hidden="true"></i></div>
         </a>
         <a class="list-group-item list-group-item-action account-row" href="#/cards">
-            <div class="account-row-main"><i class="bi bi-lightbulb"></i>風味練習<i class="bi bi-chevron-right account-row-end"></i></div>
+            <div class="account-row-main"><i class="bi bi-lightbulb" aria-hidden="true"></i>風味練習<i class="bi bi-chevron-right account-row-end" aria-hidden="true"></i></div>
         </a>
         ${themeRowMarkup(theme)}
         ${installRowMarkup(install)}
@@ -1031,7 +1031,7 @@ function accountMarkup({ user, install = null, theme = null }) {
     </div>
     <div class="list-group account-list">
         <button type="button" class="list-group-item list-group-item-action account-row" id="account-signout">
-            <div class="account-row-main"><i class="bi bi-box-arrow-right"></i>登出</div>
+            <div class="account-row-main"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>登出</div>
         </button>
     </div>`;
 }
@@ -1056,7 +1056,7 @@ function statsMarkup(stats) {
     const avg = typeof stats.avgScore === 'number' ? stats.avgScore.toFixed(1) : '—';
     const empty = stats.total === 0
         ? `<div class="empty-state">
-            <i class="bi bi-journal-plus"></i>還沒有任何記錄
+            <i class="bi bi-journal-plus" aria-hidden="true"></i>還沒有任何記錄
             <div><a class="btn btn-primary mt-3" href="#/new">
                 新增第一筆記錄
             </a></div>
@@ -1068,11 +1068,11 @@ function statsMarkup(stats) {
         </div>
         <div class="card stats-list">
             <div class="stats-row">
-                <span class="stats-label"><i class="bi bi-shop"></i>記錄過的店家</span>
+                <span class="stats-label"><i class="bi bi-shop" aria-hidden="true"></i>記錄過的店家</span>
                 <span class="stats-num">${stats.shopCount}</span>
             </div>
             <div class="stats-row">
-                <span class="stats-label"><i class="bi bi-collection"></i>已完成記錄</span>
+                <span class="stats-label"><i class="bi bi-collection" aria-hidden="true"></i>已完成記錄</span>
                 <span class="stats-num">${stats.total}</span>
             </div>
             <div class="stats-row stats-row-sub">
@@ -1088,7 +1088,7 @@ function statsMarkup(stats) {
                 <span class="stats-num">${stats.sessions} <small>場 · ${stats.sessionCups} 杯</small></span>
             </div>
             <div class="stats-row">
-                <span class="stats-label"><i class="bi bi-award"></i>我的平均分數</span>
+                <span class="stats-label"><i class="bi bi-award" aria-hidden="true"></i>我的平均分數</span>
                 <span class="stats-num">${avg}</span>
             </div>
         </div>
@@ -1103,7 +1103,7 @@ const STATS_TABS = [
 ];
 
 function statsChartEmpty(text) {
-    return `<div class="stats-chart-empty"><i class="bi bi-bar-chart"></i>${text}</div>`;
+    return `<div class="stats-chart-empty"><i class="bi bi-bar-chart" aria-hidden="true"></i>${text}</div>`;
 }
 
 function statsDistMarkup(distribution) {
@@ -1270,7 +1270,7 @@ function mountStatsCharts(box, records) {
 
 async function viewStats(root) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         // refreshShopsCache 失敗只會 warn：排行照樣顯示，店名留空。
@@ -1287,7 +1287,7 @@ async function viewStats(root) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
             <div><button type="button" class="btn btn-outline-secondary mt-3" id="stats-retry">
                 重新載入
             </button></div>
@@ -1561,7 +1561,7 @@ function brewBarMarkup(steps, { labels = false } = {}) {
 // href 為 null：清單頁是主要入口，沒有上一層可回。
 function brewBackHeader(href, title, right = '') {
     return `<div class="stats-header bp-header">
-        ${href ? `<a class="stats-back" href="${href}" aria-label="返回"><i class="bi bi-chevron-left"></i></a>` : ''}
+        ${href ? `<a class="stats-back" href="${href}" aria-label="返回"><i class="bi bi-chevron-left" aria-hidden="true"></i></a>` : ''}
         <h2 class="stats-title bp-title">${escapeHtml(title)}</h2>
         ${right}
     </div>`;
@@ -1570,7 +1570,7 @@ function brewBackHeader(href, title, right = '') {
 function brewLoadError(root, e) {
     console.error(e);
     root.innerHTML = `<div class="empty-state error">
-        <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         <div><button type="button" class="btn btn-outline-secondary mt-3" id="bp-retry">重新載入</button></div>
     </div>`;
     document.getElementById('bp-retry').addEventListener('click', () => renderRoute());
@@ -1600,7 +1600,7 @@ function brewPlansListMarkup(mine) {
         ? mine.map(brewPlanRowMarkup).join('')
         : '<p class="bp-empty">還沒有自己的計劃。可以從下面的內建手沖法「複製成我的」。</p>';
     return brewBackHeader(null, '沖煮計劃',
-        '<a class="btn btn-primary btn-sm bp-new" href="#/plans/new"><i class="bi bi-plus-lg"></i>新增</a>') + `
+        '<a class="btn btn-primary btn-sm bp-new" href="#/plans/new"><i class="bi bi-plus-lg" aria-hidden="true"></i>新增</a>') + `
         <h3 class="bp-section-title">我的計劃</h3>
         <div class="card bp-list">${mineBody}</div>
         <h3 class="bp-section-title">內建手沖法</h3>
@@ -1609,7 +1609,7 @@ function brewPlansListMarkup(mine) {
 
 async function viewBrewPlans(root) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         const mine = await api.listBrewPlans();
@@ -1632,9 +1632,9 @@ function brewTimelineMarkup(plan) {
     const items = blocks.map((b, k) => {
         const isPour = b.kind === 'pour';
         const node = isPour && b.bloom
-            ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2"></i></span>'
+            ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2" aria-hidden="true"></i></span>'
             : isPour ? '<span class="bp-node bp-node-dot"></span>'
-                : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split"></i></span>';
+                : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>';
         const after = blocks[k + 1];
         const railBelow = after && after.kind === 'wait' ? 'bp-rail-wait' : 'bp-rail-pour';
         const note = [b.temp != null ? `${fmtGrams(b.temp)}°C` : '', b.note].filter(Boolean).join(' · ');
@@ -1665,8 +1665,8 @@ function brewTimelineMarkup(plan) {
 function brewPlanDetailMarkup(plan) {
     const s = planSummary(plan);
     const right = plan.builtin
-        ? '<span class="bp-badge"><i class="bi bi-lock"></i>內建</span>'
-        : `<a class="btn btn-outline-secondary btn-sm" href="#/plans/${enc(plan.id)}/edit"><i class="bi bi-pencil"></i>編輯</a>`;
+        ? '<span class="bp-badge"><i class="bi bi-lock" aria-hidden="true"></i>內建</span>'
+        : `<a class="btn btn-outline-secondary btn-sm" href="#/plans/${enc(plan.id)}/edit"><i class="bi bi-pencil" aria-hidden="true"></i>編輯</a>`;
     const meta = [['濾杯', plan.dripper || '—'], ['研磨', plan.grind || '—'], ['粉量', `${fmtGrams(plan.dose_g)} g`],
         ['水溫', plan.water_temp == null ? '—' : brewTempLabel(plan.water_temp)]];
     return brewBackHeader('#/plans', plan.name, right) + `
@@ -1678,10 +1678,10 @@ function brewPlanDetailMarkup(plan) {
             ${brewBarMarkup(plan.steps, { labels: true })}
         </div>
         <a class="btn btn-primary bp-copy" href="#/plans/${enc(plan.id)}/brew">
-            <i class="bi bi-play-fill"></i>開始沖煮</a>
+            <i class="bi bi-play-fill" aria-hidden="true"></i>開始沖煮</a>
         ${brewTimelineMarkup(plan)}
         ${plan.builtin ? `<a class="btn btn-outline-secondary bp-copy" href="#/plans/new?from=${enc(plan.id)}">
-            <i class="bi bi-copy"></i>複製成我的</a>` : ''}`;
+            <i class="bi bi-copy" aria-hidden="true"></i>複製成我的</a>` : ''}`;
 }
 
 async function viewBrewPlanDetail(root, id) {
@@ -1714,9 +1714,9 @@ function brewStepRowMarkup(rows, i, starts, cums, open, errors) {
     const isPour = r.type === 'pour';
     const isOpen = open.has(i);
     const node = isPour && r.bloom
-        ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2"></i></span>'
+        ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2" aria-hidden="true"></i></span>'
         : isPour ? '<span class="bp-node bp-node-dot"></span>'
-            : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split"></i></span>';
+            : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>';
     const seconds = brewStepper('seconds', i, Number.isNaN(r.seconds) ? '' : r.seconds, '這一步幾秒', '秒');
     // 375px 下列上放不下 ✕：「刪除這步」收在 ⚙ 面板裡（注水、等待都一樣）。
     const controls = isPour
@@ -1740,7 +1740,7 @@ function brewStepRowMarkup(rows, i, starts, cums, open, errors) {
         <div class="bp-point-rail ${i === 0 ? 'bp-rail-first' : ''} ${isPour ? 'bp-rail-pour' : 'bp-rail-wait'}">${node}</div>
         <div class="bp-step-body">
             <div class="bp-step-main">${controls}
-                <button type="button" class="bp-icon-btn ${isOpen ? 'active' : ''}" data-act="gear" data-index="${i}" aria-label="這一步的設定" aria-expanded="${isOpen}"><i class="bi bi-sliders"></i></button>
+                <button type="button" class="bp-icon-btn ${isOpen ? 'active' : ''}" data-act="gear" data-index="${i}" aria-label="這一步的設定" aria-expanded="${isOpen}"><i class="bi bi-sliders" aria-hidden="true"></i></button>
             </div>
             ${!isOpen && tags.length ? `<div class="bp-tags">${tags.join('')}</div>` : ''}
             ${panel}
@@ -1756,7 +1756,7 @@ function brewChips(name, options, value, { blocks = false } = {}) {
 
 function brewFormMarkup(draft, { planId }) {
     const isNew = !planId;
-    const right = isNew ? '' : `<button type="button" class="bp-icon-btn bp-danger" id="bp-delete" aria-label="刪除計劃"><i class="bi bi-trash"></i></button>`;
+    const right = isNew ? '' : `<button type="button" class="bp-icon-btn bp-danger" id="bp-delete" aria-label="刪除計劃"><i class="bi bi-trash" aria-hidden="true"></i></button>`;
     const doseIdx = BREW_DOSES.reduce((best, g, k) => (Math.abs(g - draft.dose_g) < Math.abs(BREW_DOSES[best] - draft.dose_g) ? k : best), 0);
     const otherDripper = draft.dripper && !BREW_DRIPPERS.includes(draft.dripper);
     return brewBackHeader(isNew ? '#/plans' : `#/plans/${enc(planId)}`, isNew ? '新增計劃' : '編輯計劃', right) + `
@@ -1772,7 +1772,7 @@ function brewFormMarkup(draft, { planId }) {
         <div class="card bp-card">
             <button type="button" class="bp-fold" id="bp-gear-toggle" aria-expanded="false" aria-controls="bp-gear">
                 <span class="bp-fold-title">器材與參數</span><span class="bp-fold-sum" id="bp-gear-sum"></span>
-                <i class="bi bi-chevron-down"></i></button>
+                <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
             <div id="bp-gear" hidden>
                 <div class="bp-label">濾杯</div>
                 <div class="bp-chips">${brewChips('dripper', [...BREW_DRIPPERS, '其他'], otherDripper ? '其他' : draft.dripper)}</div>
@@ -1793,7 +1793,7 @@ function brewFormMarkup(draft, { planId }) {
         <div class="card bp-card">
             <button type="button" class="bp-fold" id="bp-steps-toggle" aria-expanded="false" aria-controls="bp-steps">
                 <span class="bp-fold-title">沖煮總覽</span><span class="bp-overview-sum" id="bp-overview-sum"></span>
-                <i class="bi bi-chevron-down"></i></button>
+                <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
             <div id="bp-overview-bar"></div>
             <div id="bp-steps" hidden></div>
             <div class="bp-error" data-error="rows"></div>
@@ -1856,8 +1856,8 @@ function mountBrewPlanForm(root, { planId, draft }) {
             ${draft.rows.map((_, i) => brewStepRowMarkup(draft.rows, i, starts, cums, open, errors)).join('')}
         </ol>
         <div class="bp-add">
-            <button type="button" class="btn btn-outline-primary btn-sm" data-act="add-pour" ${full ? 'disabled' : ''}><i class="bi bi-droplet-fill"></i>注水</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-act="add-wait" ${full ? 'disabled' : ''}><i class="bi bi-hourglass-split"></i>等待</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" data-act="add-pour" ${full ? 'disabled' : ''}><i class="bi bi-droplet-fill" aria-hidden="true"></i>注水</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-act="add-wait" ${full ? 'disabled' : ''}><i class="bi bi-hourglass-split" aria-hidden="true"></i>等待</button>
         </div>
         <ol class="bp-timeline"><li class="bp-point bp-point-end">
             <div class="bp-point-time"><span class="bp-clock">${fmtClock(s.endSeconds)}</span></div>
@@ -2064,6 +2064,8 @@ async function renderRoute() {
     const { parts, query } = parseHash();
     const root = document.getElementById('app');
 
+    announceRoute(parts);
+
     // Cleanup transient form state when leaving a form route
     state.currentForm = null;
     wheelState.clear();
@@ -2118,6 +2120,37 @@ async function renderRoute() {
     updateTabbarActive();
 }
 
+const APP_NAME = '咖啡記錄';
+const PAGE_TITLES = {
+    records: '記錄', stats: '我的數據', beans: '我的豆子', cards: '風味練習', me: '設定', compare: '比較',
+};
+
+function pageTitle(parts) {
+    const [page = 'records', id, action] = parts;
+    if (page === 'new') return id ? `新增${TYPE_LABELS[id] || '記錄'}` : '新增記錄';
+    if (page === 'plans') {
+        if (!id) return '沖煮計劃';
+        if (action === 'brew') return '沖煮計時';
+        return action === 'edit' ? '編輯計劃' : id === 'new' ? '新增計劃' : '計劃內容';
+    }
+    if (page === 'shops') return id ? '店家內容' : '店家';
+    if (TYPE_LABELS[page]) return action === 'edit' ? `編輯${TYPE_LABELS[page]}` : `${TYPE_LABELS[page]}內容`;
+    return PAGE_TITLES[page] || '找不到頁面';
+}
+
+// 換頁：分頁標題換成這一頁，焦點移到（看不見的）標題，讓螢幕閱讀器念出來。
+// 第一次載入不搶焦點；同一頁重畫（重新同步、重新載入）也不動。
+let announcedHash = null;
+function announceRoute(parts) {
+    const title = pageTitle(parts);
+    document.title = `${title} · ${APP_NAME}`;
+    const heading = document.getElementById('page-title');
+    if (!heading) return;
+    heading.textContent = title;
+    if (announcedHash !== null && announcedHash !== location.hash) heading.focus({ preventScroll: true });
+    announcedHash = location.hash;
+}
+
 function updateTabbarActive() {
     const { parts } = parseHash();
     const links = [...document.querySelectorAll('.tabbar-btn')];
@@ -2136,7 +2169,7 @@ function updateTabbarActive() {
 function viewNotFound(root) {
     root.innerHTML = `
         <div class="card"><div class="card-body">
-            <h3 class="card-title"><i class="bi bi-question-circle"></i>找不到頁面</h3>
+            <h2 class="card-title"><i class="bi bi-question-circle" aria-hidden="true"></i>找不到頁面</h2>
             <p class="text-muted">這個網址沒有對應的頁面。</p>
             <a class="btn btn-primary" href="#/records">回到記錄列表</a>
         </div></div>`;
@@ -2526,7 +2559,7 @@ function openFilterDrawer() {
     const f = state.listFilter;
     const tierChips = totalScoreTiers.map(t => `
         <button type="button" class="filter-chip ${t.cssClass} ${f.tiers.includes(t.id) ? 'selected' : ''}"
-                data-tier-id="${t.id}">${t.medal} ${escapeHtml(t.badgeName)} · ${escapeHtml(t.label)}</button>`).join('');
+                aria-pressed="${f.tiers.includes(t.id)}" data-tier-id="${t.id}">${t.medal} ${escapeHtml(t.badgeName)} · ${escapeHtml(t.label)}</button>`).join('');
 
     const opener = document.activeElement;
     const backdrop = document.createElement('div');
@@ -2535,7 +2568,7 @@ function openFilterDrawer() {
         <div class="filter-drawer" role="dialog" aria-modal="true" aria-label="進階篩選">
             <header class="modal-header">
                 <h3>進階篩選</h3>
-                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg"></i></button>
+                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
             </header>
             <div class="modal-body">
                 <div class="filter-group">
@@ -2581,7 +2614,7 @@ function openFilterDrawer() {
             const i = state.listFilter.tiers.indexOf(id);
             if (i >= 0) state.listFilter.tiers.splice(i, 1);
             else state.listFilter.tiers.push(id);
-            btn.classList.toggle('selected');
+            setSelected(btn, i < 0);
             onFilterChange();
         });
     });
@@ -2594,13 +2627,13 @@ function openFilterDrawer() {
     backdrop.querySelector('#filter-clear-all').addEventListener('click', () => {
         // 排序 / 分組只是呈現方式，不算篩選，保留原值。
         state.listFilter = { ...state.listFilter, type: 'all', q: '', tiers: [], dateFrom: '', dateTo: '' };
-        backdrop.querySelectorAll('[data-tier-id]').forEach(b => b.classList.remove('selected'));
+        backdrop.querySelectorAll('[data-tier-id]').forEach(b => setSelected(b, false));
         fromEl.value = '';
         toEl.value = '';
         const qEl = document.getElementById('filter-q');
         if (qEl) qEl.value = '';
         document.querySelectorAll('.filter-chip[data-filter-type]').forEach(b =>
-            b.classList.toggle('selected', b.dataset.filterType === 'all'));
+            setSelected(b, b.dataset.filterType === 'all'));
         onFilterChange();
     });
 }
@@ -2625,7 +2658,7 @@ async function viewRecordsList(root, query = {}) {
                        placeholder="搜尋豆名、店家、風味、備註…" aria-label="搜尋記錄" autocomplete="off">
             </div>
             <button type="button" class="btn btn-sm btn-outline-secondary filter-adv-btn" id="filter-adv-btn">
-                <i class="bi bi-sliders"></i>進階篩選<span class="filter-adv-badge" id="filter-adv-badge" hidden></span>
+                <i class="bi bi-sliders" aria-hidden="true"></i>進階篩選<span class="filter-adv-badge" id="filter-adv-badge" hidden></span>
             </button>
         </div>
         <div class="list-order-bar">
@@ -2674,11 +2707,11 @@ async function viewRecordsList(root, query = {}) {
 
     // Type chips
     document.querySelectorAll('.filter-chip[data-filter-type]').forEach(btn => {
-        btn.classList.toggle('selected', btn.dataset.filterType === state.listFilter.type);
+        setSelected(btn, btn.dataset.filterType === state.listFilter.type);
         btn.addEventListener('click', () => {
             state.listFilter.type = btn.dataset.filterType;
             document.querySelectorAll('.filter-chip[data-filter-type]').forEach(b =>
-                b.classList.toggle('selected', b === btn));
+                setSelected(b, b === btn));
             onFilterChange();
         });
     });
@@ -2723,7 +2756,7 @@ async function loadAndRenderCards() {
     listRows = null;
     listRowsHaveSearch = false;
     listPendingSearch = withSearch;
-    container.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    container.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     try {
         const [rows] = await Promise.all([api.listRecords({ type: state.listFilter.type, withSearch }), listShopsReady]);
         if (seq !== listReqSeq || !container.isConnected) return;
@@ -2736,7 +2769,7 @@ async function loadAndRenderCards() {
         listPendingSearch = false;
         console.error(e);
         container.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -2757,7 +2790,7 @@ function renderCards() {
     const rows = applyAdvancedFilters(group === 'none' ? listRows : rowsForGrouping(listRows));
     if (rows.length === 0 && q) {
         container.innerHTML = `<div class="empty-state">
-            <i class="bi bi-search"></i>
+            <i class="bi bi-search" aria-hidden="true"></i>
             <p>找不到含「${escapeHtml(q)}」的記錄</p>
             <p class="empty-state-hint">換個關鍵字，或清除搜尋看看</p>
             <button type="button" class="btn btn-outline-secondary btn-sm" id="records-clear-search">清除搜尋</button>
@@ -2776,11 +2809,11 @@ function renderCards() {
     if (rows.length === 0) {
         container.innerHTML = hasAnyFilter()
             ? `<div class="empty-state">
-                <i class="bi bi-funnel"></i>
+                <i class="bi bi-funnel" aria-hidden="true"></i>
                 <p>找不到符合條件的記錄</p>
             </div>`
             : `<div class="empty-state">
-                <i class="bi bi-inbox"></i>
+                <i class="bi bi-inbox" aria-hidden="true"></i>
                 <p>還沒有記錄</p>
                 <a class="btn btn-primary btn-sm" href="#/new">新增第一筆</a>
             </div>`;
@@ -2850,10 +2883,10 @@ function renderRecordCard(r, kw = '') {
     const hit = kw ? searchHit(r, kw) : null;
     let extraMeta = '';
     if (type === 'session') {
-        extraMeta = `<span><i class="bi bi-cup"></i>${(r.cups || []).length} 杯</span>`
-            + (best ? `<span><i class="bi bi-trophy"></i>${escapeHtml(best.code)}${best.bean_name ? ` · ${escapeHtml(best.bean_name)}` : ''}</span>` : '');
+        extraMeta = `<span><i class="bi bi-cup" aria-hidden="true"></i>${(r.cups || []).length} 杯</span>`
+            + (best ? `<span><i class="bi bi-trophy" aria-hidden="true"></i>${escapeHtml(best.code)}${best.bean_name ? ` · ${escapeHtml(best.bean_name)}` : ''}</span>` : '');
     } else if (type === 'session_cup') {
-        extraMeta = `<span><i class="bi bi-grid-3x3-gap"></i>${escapeHtml(r.session_title || TYPE_LABELS.session)} · ${escapeHtml(r.code)}</span>`;
+        extraMeta = `<span><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i>${escapeHtml(r.session_title || TYPE_LABELS.session)} · ${escapeHtml(r.code)}</span>`;
     }
     return `
         <a class="record-card" href="${recordHref(r)}">
@@ -2867,13 +2900,13 @@ function renderRecordCard(r, kw = '') {
                     <span class="record-card-title">${escapeHtml(title)}</span>
                 </div>
                 <div class="record-card-meta">
-                    ${shop ? `<span><i class="bi bi-shop"></i>${escapeHtml(shop)}</span>` : ''}
+                    ${shop ? `<span><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</span>` : ''}
                     ${extraMeta}
-                    ${date ? `<span><i class="bi bi-calendar3"></i>${escapeHtml(date)}</span>` : ''}
+                    ${date ? `<span><i class="bi bi-calendar3" aria-hidden="true"></i>${escapeHtml(date)}</span>` : ''}
                 </div>
                 ${hit ? `<div class="record-card-hit">${renderSearchHit(hit, kw)}</div>` : ''}
             </div>
-            <i class="bi bi-chevron-right record-card-chevron"></i>
+            <i class="bi bi-chevron-right record-card-chevron" aria-hidden="true"></i>
         </a>`;
 }
 
@@ -2883,11 +2916,11 @@ function renderRecordCard(r, kw = '') {
 // 或它失敗了。兩種都是「重新載入」能解的。
 function renderSignInRequired() {
     return `<div class="card account-card"><div class="card-body text-center">
-        <i class="bi bi-lock account-avatar-placeholder"></i>
-        <h3 class="card-title">請先登入</h3>
+        <i class="bi bi-lock account-avatar-placeholder" aria-hidden="true"></i>
+        <h2 class="card-title">請先登入</h2>
         <p class="text-muted">你的記錄與店家筆記只有登入後才看得到。</p>
         <button type="button" class="btn btn-primary" id="gate-signin">
-            <i class="bi bi-arrow-clockwise me-2"></i>重新載入
+            <i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>重新載入
         </button>
     </div></div>`;
 }
@@ -2911,18 +2944,18 @@ function newModePickerOptions(shopId = null) {
     return `
         <div class="new-mode-picker">
             <a class="new-mode-picker-btn" href="#/new/cupping${suffix}">
-                <span class="new-mode-picker-icon"><i class="bi bi-cup-hot"></i></span>
+                <span class="new-mode-picker-icon"><i class="bi bi-cup-hot" aria-hidden="true"></i></span>
                 <span class="new-mode-picker-label">${TYPE_LABELS.cupping}</span>
                 <span class="new-mode-picker-desc">記錄自家或樣品豆，含沖煮參數與評分</span>
             </a>
             <a class="new-mode-picker-btn" href="#/new/tasting${suffix}">
-                <span class="new-mode-picker-icon"><i class="bi bi-shop"></i></span>
+                <span class="new-mode-picker-icon"><i class="bi bi-shop" aria-hidden="true"></i></span>
                 <span class="new-mode-picker-label">${TYPE_LABELS.tasting}</span>
                 <span class="new-mode-picker-desc">記錄店家飲用體驗，含氛圍、裝潢、服務</span>
             </a>
             ${shopId ? '' : `
             <a class="new-mode-picker-btn" href="#/new/session">
-                <span class="new-mode-picker-icon"><i class="bi bi-grid-3x3-gap"></i></span>
+                <span class="new-mode-picker-icon"><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i></span>
                 <span class="new-mode-picker-label">${TYPE_LABELS.session}</span>
                 <span class="new-mode-picker-desc">一次比較多支豆，每杯以編號或 A、B、C 編碼</span>
             </a>`}
@@ -2935,7 +2968,7 @@ function viewNewModePicker(root) {
     root.innerHTML = `
         <div class="card new-mode-picker-card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-plus-circle"></i>新增記錄</h3>
+                <h2 class="card-title"><i class="bi bi-plus-circle" aria-hidden="true"></i>新增記錄</h2>
                 <p class="new-mode-picker-hint">請先選擇記錄類型，建立後無法變更。</p>
                 ${newModePickerOptions()}
             </div>
@@ -3012,7 +3045,7 @@ async function viewCompare(root, refs) {
     const isCurrent = captureRoute();
     const parsed = refs.map(ref => String(ref || '').match(/^(cupping|tasting)-(.+)$/));
     if (parsed.length !== 2 || parsed.some(m => !m)) { viewNotFound(root); return; }
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     try {
         const [, ...rows] = await Promise.all([refreshShopsCache(), ...parsed.map(([, type, id]) => api.getRecord(type, id))]);
         if (!isCurrent()) return;
@@ -3058,14 +3091,14 @@ function onCompareClick(e) {
 // ─── View: record detail (read-only) ───────────────────────────────────────
 async function viewRecordDetail(root, { mode, recordId }) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         const [, r] = await Promise.all([refreshShopsCache(), api.getRecord(mode, recordId)]);
         if (!isCurrent()) return;
         if (!r) {
             root.innerHTML = `<div class="card"><div class="card-body">
-                <h3 class="card-title"><i class="bi bi-exclamation-circle"></i>找不到記錄</h3>
+                <h2 class="card-title"><i class="bi bi-exclamation-circle" aria-hidden="true"></i>找不到記錄</h2>
                 <a class="btn btn-primary" href="#/records">回到記錄列表</a>
             </div></div>`;
             return;
@@ -3078,7 +3111,7 @@ async function viewRecordDetail(root, { mode, recordId }) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -3106,7 +3139,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
     return `
         <div class="detail-back-bar">
             <a class="detail-back-link" href="#/records">
-                <i class="bi bi-chevron-left"></i>返回記錄列表
+                <i class="bi bi-chevron-left" aria-hidden="true"></i>返回記錄列表
             </a>
             <span class="detail-back-actions">
                 ${mode === 'cupping' ? `<a class="btn btn-sm btn-outline-secondary" href="#/new/cupping?from=${enc(r.id)}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>再沖</a>` : ''}
@@ -3120,11 +3153,11 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
                 <h2 class="detail-title">${escapeHtml(title)}</h2>
                 <div class="detail-meta">
                     ${shop ? (shopLinkable
-                        ? `<a class="detail-meta-shop" href="#/shops/${r.shop_id}"><i class="bi bi-shop"></i>${escapeHtml(shop)}</a>`
-                        : `<span><i class="bi bi-shop"></i>${escapeHtml(shop)}</span>`) : ''}
-                    ${date ? `<span><i class="bi bi-calendar3"></i>${escapeHtml(date)}</span>` : ''}
+                        ? `<a class="detail-meta-shop" href="#/shops/${r.shop_id}"><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</a>`
+                        : `<span><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</span>`) : ''}
+                    ${date ? `<span><i class="bi bi-calendar3" aria-hidden="true"></i>${escapeHtml(date)}</span>` : ''}
                     ${mode === 'tasting' && r.price != null
-                        ? `<span><i class="bi bi-cash-coin"></i>$${escapeHtml(String(r.price))}</span>`
+                        ? `<span><i class="bi bi-cash-coin" aria-hidden="true"></i>$${escapeHtml(String(r.price))}</span>`
                         : ''}
                 </div>
                 ${r.bean_name ? `<a class="detail-bean-link" href="${beanHref(r.bean_name)}">看這支豆的所有記錄</a>` : ''}
@@ -3137,7 +3170,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
 
         <div class="card coe-card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-award-fill"></i>分數</h3>
+                <h3 class="card-title"><i class="bi bi-award-fill" aria-hidden="true"></i>分數</h3>
                 <div class="coe-total-block">
                     <span class="coe-total-display detail-score-value">${score}</span>
                     <span class="coe-total-of">/ 100</span>
@@ -3149,7 +3182,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
 
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                <h3 class="card-title"><i class="bi bi-bookmark-star-fill" aria-hidden="true"></i>評分</h3>
                 ${radarMarkup(mode, r)}
                 ${renderDetailAdjustments(mode, r)}
                 ${(r.defects || (Array.isArray(r.defects_tags) && r.defects_tags.length))
@@ -3210,7 +3243,7 @@ function renderDetailBasicCard(mode, r) {
         return `
             <div class="card">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-info-circle"></i>咖啡資訊</h3>
+                    <h3 class="card-title"><i class="bi bi-info-circle" aria-hidden="true"></i>咖啡資訊</h3>
                     <dl class="detail-list">
                         ${rows.map(([k, v]) =>
                             `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
@@ -3228,7 +3261,7 @@ function renderDetailBasicCard(mode, r) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-journal-text"></i>品鑑資訊</h3>
+                <h3 class="card-title"><i class="bi bi-journal-text" aria-hidden="true"></i>品鑑資訊</h3>
                 <dl class="detail-list">
                     ${rows.map(([k, v]) =>
                         `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
@@ -3266,7 +3299,7 @@ function renderDetailBrewingCard(r, planStatus = null) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-sliders"></i>沖煮參數</h3>
+                <h3 class="card-title"><i class="bi bi-sliders" aria-hidden="true"></i>沖煮參數</h3>
                 ${planRef}
                 <dl class="detail-list">
                     ${rows.map(([k, v]) =>
@@ -3282,10 +3315,10 @@ function renderShopNoteLinkCard(r) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-emoji-smile"></i>店家體驗</h3>
+                <h3 class="card-title"><i class="bi bi-emoji-smile" aria-hidden="true"></i>店家體驗</h3>
                 <p class="text-muted">環境、設施、服務等體驗屬於店家而非單次品鑑，記在店家頁。</p>
                 <a class="btn btn-outline-secondary btn-sm" href="#/shops/${encodeURIComponent(r.shop_id)}">
-                    <i class="bi bi-shop"></i>查看我對這家店的筆記
+                    <i class="bi bi-shop" aria-hidden="true"></i>查看我對這家店的筆記
                 </a>
             </div>
         </div>`;
@@ -3301,7 +3334,7 @@ function renderShopNoteSections(n) {
         <span class="detail-eval-val">${escapeHtml(v)}</span></div>`;
     const section = (icon, label, body) => body
         ? `<div class="detail-tag-section">
-            <div class="detail-tag-section-title"><i class="bi ${icon}"></i>${escapeHtml(label)}</div>
+            <div class="detail-tag-section-title"><i class="bi ${icon}" aria-hidden="true"></i>${escapeHtml(label)}</div>
             ${body}</div>` : '';
 
     const ax = n.ambience_axes || {};
@@ -3370,7 +3403,7 @@ function renderDetailDefectsNotes(r, label = '瑕疵與備註', icon = 'bi-excla
     return `
         <div class="detail-eval-section">
             <h4 class="detail-eval-section-title">
-                <span class="eval-icon"><i class="bi ${icon}"></i></span>
+                <span class="eval-icon"><i class="bi ${icon}" aria-hidden="true"></i></span>
                 <span class="detail-eval-section-label">${escapeHtml(label)}</span>
             </h4>
             ${renderChipRow(defectsTags)}
@@ -4128,7 +4161,7 @@ function mountFlashcards(root, decks) {
                 ${s.total ? `<span class="flashcard-count">${s.done} / ${s.total}</span>` : ''}
             </div>
             ${card ? cardMarkup(card, s.flipped) : `<div class="empty-state">
-                <i class="bi ${s.total ? 'bi-check-circle' : 'bi-cup-hot'}"></i><p>${emptyText()}</p>
+                <i class="bi ${s.total ? 'bi-check-circle' : 'bi-cup-hot'}" aria-hidden="true"></i><p>${emptyText()}</p>
                 ${more ? '<button type="button" class="btn btn-primary btn-sm" id="card-more">再來一輪</button>' : ''}
             </div>`}`;
         if (focus) root.querySelector(focus)?.focus();
@@ -4156,7 +4189,7 @@ function mountFlashcards(root, decks) {
 async function viewFlashcards(root) {
     if (renderAccessGate(root)) return;
     const isCurrent = captureRoute();
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     // 讀不到記錄時，咖啡詞彙照樣能練。
     const records = await api.listRecords({ type: 'all', withSearch: true }).catch(e => {
         console.error(e);
@@ -4444,7 +4477,7 @@ function beanDetailMarkup(b) {
 async function viewBeans(root, key = null) {
     if (renderAccessGate(root)) return;
     const isCurrent = captureRoute();
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     try {
         const [records] = await Promise.all([api.listRecords({ type: 'all', withBrew: true }), refreshShopsCache()]);
         if (!isCurrent()) return;
@@ -4457,7 +4490,7 @@ async function viewBeans(root, key = null) {
         }
         root.innerHTML = brewBackHeader('#/me', '我的豆子') + (beans.length
             ? `<div class="records-list">${beans.map(beanRowMarkup).join('')}</div>`
-            : `<div class="empty-state"><i class="bi bi-inbox"></i><p>記錄裡填了豆名，就會出現在這裡。</p>
+            : `<div class="empty-state"><i class="bi bi-inbox" aria-hidden="true"></i><p>記錄裡填了豆名，就會出現在這裡。</p>
                 <a class="btn btn-primary btn-sm" href="#/new">新增記錄</a></div>`);
     } catch (e) {
         if (isCurrent()) brewLoadError(root, e);
@@ -4608,7 +4641,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = 
     const wantsPrefill = !!(prefill?.fromId || prefill?.planId);
     let prefillData = null;
     if (wantsPrefill) {
-        root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+        root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
         const loading = loadCuppingPrefill(prefill).catch(e => {
             if (isCurrent()) showFailureToast('帶入', e);
             return null;
@@ -5165,7 +5198,7 @@ function renderShopPickerLabel(triggerId, hiddenId) {
     labelEl.classList.remove('is-placeholder');
     const shop = state.shops.find(s => s.id === val);
     if (shop) {
-        const pin = shop.google_place_id ? '<i class="bi bi-geo-alt-fill"></i> ' : '';
+        const pin = shop.google_place_id ? '<i class="bi bi-geo-alt-fill" aria-hidden="true"></i> ' : '';
         const loc = shop.location ? ` · ${escapeHtml(shop.location)}` : '';
         labelEl.innerHTML = pin + escapeHtml(shop.name) + loc;
     } else {
@@ -5235,7 +5268,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
             <header class="modal-header">
                 <h3>選擇或新增店家</h3>
                 <button type="button" class="modal-close" aria-label="關閉">
-                    <i class="bi bi-x-lg"></i>
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
                 </button>
             </header>
             <div class="modal-body">
@@ -5308,7 +5341,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
             html += ordered.map(({ shop: s, meters }) => {
                 const far = meters === null ? '' : `<span class="shop-picker-distance">${formatDistance(meters)}</span>`;
                 const sel = s.id === currentId ? ' selected' : '';
-                const pin = s.google_place_id ? '<i class="bi bi-geo-alt-fill"></i> ' : '';
+                const pin = s.google_place_id ? '<i class="bi bi-geo-alt-fill" aria-hidden="true"></i> ' : '';
                 const loc = s.location ? ` · ${escapeHtml(s.location)}` : '';
                 return `<button type="button" class="shop-picker-list-item${sel}" data-shop-id="${escapeHtml(s.id)}">${far}${pin}${escapeHtml(s.name)}${loc}</button>`;
             }).join('');
@@ -5353,7 +5386,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }
         const seq = ++googleSeq;
         lastGoogleQuery = query;
-        showGoogleNote('<i class="bi bi-hourglass-split"></i> Google 搜尋中…');
+        showGoogleNote('<i class="bi bi-hourglass-split" aria-hidden="true"></i> Google 搜尋中…');
         try {
             // 位置只用在「找附近的店」；自己打字搜尋時不送。
             const places = await placesSearchText(query, nearby ? here : null);
@@ -5380,7 +5413,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         if (googlePlaces.length === 0) {
             showGoogleNote(nearby
                 ? '附近沒有其他找得到的店。'
-                : '<i class="bi bi-inbox"></i> Google 地圖也找不到這家店。');
+                : '<i class="bi bi-inbox" aria-hidden="true"></i> Google 地圖也找不到這家店。');
             return;
         }
         googleListEl.innerHTML = googlePlaces.map((p, i) => {
@@ -5660,7 +5693,7 @@ function adjustRowHtml(f) {
             </span>
             <button type="button" class="adjust-expand" aria-expanded="false"
                     aria-controls="adjust_body_${k}" aria-label="${label} 筆記">
-                <i class="bi bi-chevron-down"></i>
+                <i class="bi bi-chevron-down" aria-hidden="true"></i>
             </button>
         </div>
         <div class="adjust-body" id="adjust_body_${k}" hidden>
@@ -5773,7 +5806,7 @@ function updateAdjustSummary(key) {
         .map(m => `<span class="adjust-flavor-dot" style="--ft-color:${m.color}" title="${escapeHtml(m.name)}"></span>`)
         .join('');
     const hasNotes = !!item.notes.trim();
-    el.innerHTML = dots + (hasNotes ? '<i class="bi bi-journal-text adjust-note-icon" aria-label="有筆記"></i>' : '');
+    el.innerHTML = dots + (hasNotes ? '<i role="img" class="bi bi-journal-text adjust-note-icon" aria-label="有筆記"></i>' : '');
 }
 
 function renderScoreBar() {
@@ -5851,7 +5884,7 @@ function notesSlotHtml(textareaId, { rows = 2 } = {}) {
     return `<div class="notes-slot" data-notes-slot="${textareaId}">
         <button type="button" class="notes-toggle" data-notes-target="${textareaId}"
                 aria-controls="${bodyId}" aria-expanded="false">
-            <i class="bi bi-plus-circle"></i> 加上備註
+            <i class="bi bi-plus-circle" aria-hidden="true"></i> 加上備註
         </button>
         <div id="${bodyId}" class="notes-body" hidden>
             <label class="form-label" for="${textareaId}">備註:</label>
@@ -5897,7 +5930,7 @@ function defectsBodyHtml(word) {
         <div class="notes-slot" data-notes-slot="f-notes">
             <button type="button" class="notes-toggle" data-notes-target="f-notes"
                     aria-controls="f-notes-body" aria-expanded="false">
-                <i class="bi bi-plus-circle"></i> 加上最終備註
+                <i class="bi bi-plus-circle" aria-hidden="true"></i> 加上最終備註
             </button>
             <div id="f-notes-body" class="notes-body" hidden>
                 <label for="f-notes" class="form-label">最終備註</label>
@@ -6140,14 +6173,14 @@ function scaleRowHtml(axis) {
 function chipRowHtml(key, options, mode, withCustom = false) {
     return `<div class="tag-chip-row" data-tag-chips="${key}" data-tag-mode="${mode}">
         ${options.map(opt =>
-            `<button type="button" class="tag-chip" data-value="${escapeHtml(opt)}" aria-pressed="false">${escapeHtml(opt)}<i class="bi bi-check-circle-fill tag-chip-check"></i></button>`).join('')}
-        ${withCustom ? `<button type="button" class="tag-chip tag-chip-add" data-tag-add="${key}"><i class="bi bi-plus"></i>自訂</button>` : ''}
+            `<button type="button" class="tag-chip" data-value="${escapeHtml(opt)}" aria-pressed="false">${escapeHtml(opt)}<i class="bi bi-check-circle-fill tag-chip-check" aria-hidden="true"></i></button>`).join('')}
+        ${withCustom ? `<button type="button" class="tag-chip tag-chip-add" data-tag-add="${key}"><i class="bi bi-plus" aria-hidden="true"></i>自訂</button>` : ''}
     </div>`;
 }
 
 function sectionTitle(icon, label, multi = false) {
     return `<div class="tag-section-title">
-        <i class="bi ${icon}"></i><span>${escapeHtml(label)}</span>
+        <i class="bi ${icon}" aria-hidden="true"></i><span>${escapeHtml(label)}</span>
         ${multi ? '<span class="tag-multi-hint">可複選</span>' : ''}
     </div>`;
 }
@@ -6564,7 +6597,7 @@ async function openBrewPlanPicker() {
         <div class="modal-shell brew-plan-sheet" role="dialog" aria-modal="true" aria-labelledby="brew-plan-sheet-title">
             <header class="modal-header">
                 <h3 id="brew-plan-sheet-title">依哪個計劃沖？</h3>
-                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg"></i></button>
+                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
             </header>
             <div class="modal-body">
                 <p class="brew-plan-sheet-hint">選了計劃，這筆記錄就照計劃當下的參數記下來。這次不一樣的地方寫在備註。</p>
@@ -7052,7 +7085,7 @@ function renderCupGrid() {
                        placeholder="${three ? '000' : `#${i + 1}`}"
                        ${three ? 'inputmode="numeric" pattern="[0-9]*" maxlength="3"' : 'maxlength="12"'}>
                 <button type="button" class="cup-grid-remove" data-cup-remove="${i}"
-                        aria-label="移除第 ${i + 1} 杯"><i class="bi bi-x"></i></button>
+                        aria-label="移除第 ${i + 1} 杯"><i class="bi bi-x" aria-hidden="true"></i></button>
             </div>
             ${beanChips}
         </div>`;
@@ -7154,7 +7187,7 @@ function renderRevealCardHead(cup, rank) {
         <span><span class="cup-code-badge">${escapeHtml(cup.code || '—')}</span></span>
         <span class="reveal-cup-medal ${scored ? tier.cssClass : 'is-empty'}">${scored ? `${tier.medal} ${formatCupScore(cup)}` : '未評分'}</span>
         <span class="reveal-cup-bean${cup.bean_name ? '' : ' is-placeholder'}">${escapeHtml(cup.bean_name || '未填豆名')}</span>
-        <i class="bi bi-chevron-down reveal-cup-caret"></i>`;
+        <i class="bi bi-chevron-down reveal-cup-caret" aria-hidden="true"></i>`;
 }
 
 function renderRevealCards() {
@@ -7451,7 +7484,7 @@ function autosaveSession({ keepalive = false } = {}) {
 
 function renderSessionNotFound() {
     return `<div class="card"><div class="card-body">
-        <h3 class="card-title"><i class="bi bi-exclamation-circle"></i>找不到記錄</h3>
+        <h2 class="card-title"><i class="bi bi-exclamation-circle" aria-hidden="true"></i>找不到記錄</h2>
         <a class="btn btn-primary" href="#/records">回到記錄列表</a>
     </div></div>`;
 }
@@ -7461,7 +7494,7 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
     const isCurrent = captureRoute();
 
     // 先讀完資料才掛表單：載入中就能點的話，按儲存會把空白場次蓋回去。
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const form = state.currentForm = {
         mode: 'session',
         recordId: sessionId,
@@ -7485,7 +7518,7 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
             if (!isCurrent() || state.currentForm !== form) return;
             console.error(e);
             root.innerHTML = `<div class="empty-state error">
-                <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
             </div>`;
             return;
         }
@@ -7605,7 +7638,7 @@ function renderCupRanking(cups) {
 // ─── View: 杯測場次 detail (read-only) ───────────────────────────────────────
 async function viewSessionDetail(root, sessionId) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         const [, s] = await Promise.all([refreshShopsCache(), api.getSession(sessionId)]);
@@ -7615,7 +7648,7 @@ async function viewSessionDetail(root, sessionId) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -7626,7 +7659,7 @@ function renderSessionDetail(s) {
     return `
         <div class="detail-back-bar">
             <a class="detail-back-link" href="#/records">
-                <i class="bi bi-chevron-left"></i>返回記錄列表
+                <i class="bi bi-chevron-left" aria-hidden="true"></i>返回記錄列表
             </a>
             <span class="record-card-type-badge type-session">${TYPE_LABELS.session}</span>
         </div>
@@ -7635,21 +7668,21 @@ function renderSessionDetail(s) {
             <div class="card-body">
                 <h2 class="detail-title">${escapeHtml(sessionTitle(s))}</h2>
                 <div class="detail-meta">
-                    ${date ? `<span><i class="bi bi-calendar3"></i>${escapeHtml(date)}</span>` : ''}
-                    <span><i class="bi bi-cup"></i>${cups.length} 杯</span>
+                    ${date ? `<span><i class="bi bi-calendar3" aria-hidden="true"></i>${escapeHtml(date)}</span>` : ''}
+                    <span><i class="bi bi-cup" aria-hidden="true"></i>${cups.length} 杯</span>
                 </div>
                 ${s.notes ? `<p class="detail-eval-notes">${escapeHtml(s.notes)}</p>` : ''}
                 <a class="btn btn-outline-secondary btn-sm mt-2" href="#/session/${encodeURIComponent(s.id)}/edit">
                     ${s.stage && s.stage !== 'reveal'
-        ? '<i class="bi bi-play-fill me-1"></i>繼續杯測'
-        : '<i class="bi bi-pencil me-1"></i>編輯'}
+        ? '<i class="bi bi-play-fill me-1" aria-hidden="true"></i>繼續杯測'
+        : '<i class="bi bi-pencil me-1" aria-hidden="true"></i>編輯'}
                 </a>
             </div>
         </div>
 
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-trophy"></i>排名</h3>
+                <h3 class="card-title"><i class="bi bi-trophy" aria-hidden="true"></i>排名</h3>
                 ${renderCupRanking(cups)}
             </div>
         </div>
@@ -7674,8 +7707,8 @@ function renderSessionCupDetail(c) {
                         : tierBadgeHtml(null)}
                 </div>
                 ${shop ? `<div class="detail-meta">${shopLinkable
-                    ? `<a class="detail-meta-shop" href="#/shops/${c.shop_id}"><i class="bi bi-shop"></i>${escapeHtml(shop)}</a>`
-                    : `<span><i class="bi bi-shop"></i>${escapeHtml(shop)}</span>`}</div>` : ''}
+                    ? `<a class="detail-meta-shop" href="#/shops/${c.shop_id}"><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</a>`
+                    : `<span><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</span>`}</div>` : ''}
                 ${rows.length ? `<dl class="detail-list">
                     ${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
                 </dl>` : ''}
@@ -7742,7 +7775,7 @@ async function resyncShopFromGoogle(shop, btn) {
     const restore = btn ? btn.innerHTML : null;
     if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<i class="bi bi-arrow-repeat"></i>同步中…';
+        btn.innerHTML = '<i class="bi bi-arrow-repeat" aria-hidden="true"></i>同步中…';
     }
     try {
         await fetchShopFromGoogle(shop);
@@ -7789,11 +7822,11 @@ async function viewShopsList(root) {
             <input type="search" class="form-control shops-search-input" id="shops-search"
                    placeholder="搜尋店名或位置…" autocomplete="off">
             <button type="button" class="btn btn-primary" id="shops-new">
-                <i class="bi bi-plus-lg me-1"></i>搜尋 / 新增店家
+                <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>搜尋 / 新增店家
             </button>
         </div>
         <div id="shops-grid" class="shops-grid">
-            <div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>
+            <div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>
         </div>`;
 
     // 選到既有店家 = 使用者其實在「找店」，直接帶他去那家店的頁面；剛建立的才
@@ -7813,7 +7846,7 @@ async function viewShopsList(root) {
     const renderGrid = (shops, stats) => {
         if (shops.length === 0) {
             grid.innerHTML = `<div class="empty-state">
-                <i class="bi bi-search"></i>沒有符合的店家
+                <i class="bi bi-search" aria-hidden="true"></i>沒有符合的店家
             </div>`;
             return;
         }
@@ -7823,15 +7856,15 @@ async function viewShopsList(root) {
             return `
             <a class="shop-card" href="#/shops/${s.id}">
                 <div class="shop-card-header">
-                    <i class="bi bi-shop shop-card-icon"></i>
+                    <i class="bi bi-shop shop-card-icon" aria-hidden="true"></i>
                     <span class="shop-card-name">${escapeHtml(s.name)}</span>
-                    ${s.google_place_id ? '<i class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}
+                    ${s.google_place_id ? '<i role="img" class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}
                 </div>
                 ${loc ? `<div class="shop-card-loc">${escapeHtml(loc)}</div>` : ''}
                 <div class="shop-card-stats">
-                    <span title="沖煮"><i class="bi bi-cup"></i>${st.cupping}</span>
-                    <span title="品鑑"><i class="bi bi-clipboard"></i>${st.tasting}</span>
-                    <span title="杯測"><i class="bi bi-grid-3x3-gap"></i>${st.sessionCup}</span>
+                    <span title="沖煮"><i class="bi bi-cup" aria-hidden="true"></i>${st.cupping}</span>
+                    <span title="品鑑"><i class="bi bi-clipboard" aria-hidden="true"></i>${st.tasting}</span>
+                    <span title="杯測"><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i>${st.sessionCup}</span>
                     <span title="平均分數">${shopAverageMarkup(st.avgScore)}</span>
                 </div>
             </a>`;
@@ -7852,10 +7885,10 @@ async function viewShopsList(root) {
         state.shopsLoaded = true;
         if (shops.length === 0) {
             grid.innerHTML = `<div class="empty-state">
-                <i class="bi bi-shop"></i>
+                <i class="bi bi-shop" aria-hidden="true"></i>
                 <p>還沒有店家</p>
                 <button type="button" class="btn btn-primary btn-sm" id="shops-new-inline">
-                    <i class="bi bi-plus-lg me-1"></i>新增第一個店家
+                    <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>新增第一個店家
                 </button>
             </div>`;
             document.getElementById('shops-new-inline')
@@ -7877,7 +7910,7 @@ async function viewShopsList(root) {
         console.error(e);
         if (!isCurrent()) return;
         grid.innerHTML =
-            `<div class="empty-state error"><i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次</div>`;
+            `<div class="empty-state error"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次</div>`;
     }
 }
 
@@ -7892,7 +7925,7 @@ function openNewRecordPicker(shop) {
             <header class="modal-header">
                 <h3 id="new-record-picker-title">新增記錄 — ${escapeHtml(shop.name)}</h3>
                 <button type="button" class="modal-close" aria-label="關閉">
-                    <i class="bi bi-x-lg"></i>
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
                 </button>
             </header>
             <div class="modal-body">
@@ -7928,9 +7961,9 @@ function renderShopSummaryCard(summary) {
         return `
             <div class="card">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-bar-chart-line"></i>統計摘要</h3>
+                    <h3 class="card-title"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>統計摘要</h3>
                     <div class="empty-state">
-                        <i class="bi bi-cup-hot"></i>
+                        <i class="bi bi-cup-hot" aria-hidden="true"></i>
                         <p>還沒有這家店的記錄</p>
                         <button type="button" class="btn btn-primary btn-sm" id="shop-summary-cta">新增第一筆品鑑</button>
                     </div>
@@ -7959,7 +7992,7 @@ function renderShopSummaryCard(summary) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-bar-chart-line"></i>統計摘要</h3>
+                <h3 class="card-title"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>統計摘要</h3>
                 <div class="shop-summary-grid">
                     <div class="shop-summary-stat">
                         <span class="shop-summary-stat-num">${counts.total}</span>
@@ -7977,7 +8010,7 @@ function renderShopSummaryCard(summary) {
                 ${recordsHtml ? `<div class="shop-summary-records">${recordsHtml}</div>` : ''}
                 ${topFlavors.length ? `
                 <div class="shop-summary-flavors">
-                    <span class="shop-summary-sub-label"><i class="bi bi-tags"></i>常見風味</span>
+                    <span class="shop-summary-sub-label"><i class="bi bi-tags" aria-hidden="true"></i>常見風味</span>
                     <div class="detail-tag-row">${flavorChips}</div>
                 </div>` : ''}
             </div>
@@ -7992,14 +8025,14 @@ function renderShopNoteCard(note) {
         ? `<p class="shop-detail-intro">${escapeHtml(note.intro)}</p>` : '';
     const body = (intro || sections)
         ? intro + sections
-        : '<div class="empty-state"><i class="bi bi-journal-plus"></i><p>還沒有這家店的筆記</p></div>';
+        : '<div class="empty-state"><i class="bi bi-journal-plus" aria-hidden="true"></i><p>還沒有這家店的筆記</p></div>';
     return `
         <div class="card" id="shop-note-card">
             <div class="card-body">
                 <h3 class="card-title">
-                    <i class="bi bi-emoji-smile"></i>我的店家筆記
+                    <i class="bi bi-emoji-smile" aria-hidden="true"></i>我的店家筆記
                     <button type="button" class="btn btn-outline-secondary btn-sm ms-auto" id="shop-note-edit">
-                        <i class="bi bi-pencil"></i>${note ? '編輯' : '新增'}
+                        <i class="bi bi-pencil" aria-hidden="true"></i>${note ? '編輯' : '新增'}
                     </button>
                 </h3>
                 ${body}
@@ -8013,7 +8046,7 @@ function renderShopNoteEditor() {
     return `
         <div class="card" id="shop-note-card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-emoji-smile"></i>我的店家筆記</h3>
+                <h3 class="card-title"><i class="bi bi-emoji-smile" aria-hidden="true"></i>我的店家筆記</h3>
                 <div class="mb-3">
                     <label class="form-label" for="sn-intro">介紹 / 備註</label>
                     <textarea class="form-control" id="sn-intro" rows="3"></textarea>
@@ -8022,7 +8055,7 @@ function renderShopNoteEditor() {
                 <div class="modal-actions mt-3">
                     <button type="button" class="btn btn-outline-secondary" id="shop-note-cancel">取消</button>
                     <button type="button" class="btn btn-primary" id="shop-note-save">
-                        <i class="bi bi-cloud-arrow-up me-1"></i>儲存
+                        <i class="bi bi-cloud-arrow-up me-1" aria-hidden="true"></i>儲存
                     </button>
                 </div>
             </div>
@@ -8118,7 +8151,7 @@ function mountShopNoteCard(host, shopId, note, { readOnly = false } = {}) {
 async function viewShopDetail(root, shopId) {
     if (renderAccessGate(root)) return;
     const isCurrent = captureRoute();
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     try {
         const [fetched, allRecords, { note: shopNote, readOnly: noteReadOnly }] = await Promise.all([
             api.getShop(shopId),
@@ -8130,7 +8163,7 @@ async function viewShopDetail(root, shopId) {
         const records = flattenSessionCups(allRecords).filter(r => r.shop_id === shopId);
         if (!fetched) {
             root.innerHTML = `<div class="card"><div class="card-body">
-                <h3 class="card-title"><i class="bi bi-exclamation-circle"></i>找不到店家</h3>
+                <h2 class="card-title"><i class="bi bi-exclamation-circle" aria-hidden="true"></i>找不到店家</h2>
                 <a class="btn btn-primary" href="#/shops">回到店家列表</a>
             </div></div>`;
             return;
@@ -8143,7 +8176,7 @@ async function viewShopDetail(root, shopId) {
         const mapsLink = shop.google_place_id
             ? `<a class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener noreferrer"
                   href="https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(shop.google_place_id)}">
-                <i class="bi bi-geo-alt"></i>在 Google Maps 開啟
+                <i class="bi bi-geo-alt" aria-hidden="true"></i>在 Google Maps 開啟
                </a>`
             : '';
 
@@ -8151,21 +8184,21 @@ async function viewShopDetail(root, shopId) {
             <div class="card">
                 <div class="card-body">
                     <div class="shop-detail-header">
-                        <h2 class="shop-detail-name"><i class="bi bi-shop"></i>${escapeHtml(shop.name)}${shop.google_place_id ? '<i class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}</h2>
+                        <h2 class="shop-detail-name"><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop.name)}${shop.google_place_id ? '<i role="img" class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}</h2>
                         <div class="shop-detail-actions">
                             <button type="button" class="btn btn-primary btn-sm" id="shop-new-record">
-                                <i class="bi bi-plus-lg"></i>新增記錄
+                                <i class="bi bi-plus-lg" aria-hidden="true"></i>新增記錄
                             </button>
                             ${mapsLink}
                             <button type="button" class="btn btn-outline-secondary btn-sm" id="shop-resync">
-                                <i class="bi bi-arrow-repeat"></i>從 Google 重新同步
+                                <i class="bi bi-arrow-repeat" aria-hidden="true"></i>從 Google 重新同步
                             </button>
                             <button type="button" class="btn btn-outline-danger btn-sm" id="shop-delete">
-                                <i class="bi bi-trash"></i>刪除
+                                <i class="bi bi-trash" aria-hidden="true"></i>刪除
                             </button>
                         </div>
                     </div>
-                    ${shop.location ? `<div class="shop-detail-loc"><i class="bi bi-geo-alt"></i>${escapeHtml(shop.location)}</div>` : ''}
+                    ${shop.location ? `<div class="shop-detail-loc"><i class="bi bi-geo-alt" aria-hidden="true"></i>${escapeHtml(shop.location)}</div>` : ''}
                 </div>
             </div>
 
@@ -8176,12 +8209,12 @@ async function viewShopDetail(root, shopId) {
             <div class="card">
                 <div class="card-body">
                     <h3 class="card-title">
-                        <i class="bi bi-collection"></i>相關記錄
+                        <i class="bi bi-collection" aria-hidden="true"></i>相關記錄
                         <span class="text-muted small ms-auto">${records.length} 筆</span>
                     </h3>
                     <div class="records-list">
                         ${records.length === 0
-                            ? `<div class="empty-state"><i class="bi bi-inbox"></i>還沒有相關記錄</div>`
+                            ? `<div class="empty-state"><i class="bi bi-inbox" aria-hidden="true"></i>還沒有相關記錄</div>`
                             : records.map(r => renderRecordCard(r)).join('')}
                     </div>
                 </div>
@@ -8227,7 +8260,7 @@ async function viewShopDetail(root, shopId) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -8250,7 +8283,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     ensureToastNode();
     if (!location.hash) location.hash = '#/records';
     const root = document.getElementById('app');
-    if (root) root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>載入中…</div>';
+    if (root) root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>載入中…</div>';
     // 必須等 session 還原完才首次 render：RLS 收緊後 state.user 為 null 會被當成未登入，
     // 提前 render 會讓已登入者開場看到「請先登入」。
     warmBoot();
