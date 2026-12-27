@@ -47,6 +47,26 @@ test('app 被關掉：打到一半的沖煮下次可以接著填；存檔後就�
     await expect(page.locator('.draft-offer')).toHaveCount(0);
 });
 
+test('還沒回答要不要接著填：打新的不會蓋掉舊的，要換掉時會先問', async ({ page, request }) => {
+    const { cupping } = await seedAll(request);
+    const KEY = 'coffee-review:unsaved:cupping';
+    await page.goto('/#/new/cupping');
+    await expect(page.locator('#f-shop-trigger')).toContainText('不指定');
+    await page.locator('.bean-type-chip[data-bean-type="single"]').first().click();
+    await page.locator('#f-cupping-bean').fill('舊的草稿');
+    await expect.poll(() => page.evaluate(k => localStorage.getItem(k), KEY)).toContain('舊的草稿');
+    page.once('dialog', d => d.accept());
+    await page.goto('about:blank');
+    await page.goto(`/#/new/cupping?from=${cupping}`); // 從「再沖」進來也會問
+    await expect(page.locator('.draft-offer')).toBeVisible();
+    await page.locator('#f-cupping-bean').fill('新打的');
+    await page.waitForTimeout(700);
+    expect(await page.evaluate(k => localStorage.getItem(k), KEY)).toContain('舊的草稿');
+    await page.getByRole('button', { name: '接著填' }).click();
+    await page.getByRole('button', { name: '換掉' }).click();
+    await expect(page.locator('#f-cupping-bean')).toHaveValue('舊的草稿');
+});
+
 test('店家清單還沒讀完就開始打字：離開一樣會問', async ({ page }) => {
     let release;
     const held = new Promise(r => { release = r; });
