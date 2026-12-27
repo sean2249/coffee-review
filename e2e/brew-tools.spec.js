@@ -38,7 +38,9 @@ test('再沖的資料很慢才回來：這段時間改開空白表單，不會�
     let release;
     const held = new Promise(r => { release = r; });
     await page.route(`**/api/records/cupping/${ids.cupping}`, async route => { await held; await route.continue(); });
+    const asked = page.waitForRequest(`**/api/records/cupping/${ids.cupping}`);
     await page.goto(`/#/new/cupping?from=${ids.cupping}`);
+    await asked;
     await page.evaluate(() => { location.hash = '#/new/cupping'; });
     await page.locator('.bean-type-chip[data-bean-type="single"]').first().click();
     await page.locator('#f-cupping-bean').fill('我自己打的');
