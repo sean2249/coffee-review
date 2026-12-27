@@ -30,11 +30,11 @@ describe('計時', () => {
     });
 
     it('開始 → 換步驟提醒一次 → 完成後可以記下這一杯；離開頁面就停', () => {
-        let now = 0, cues = 0, here = true;
+        let now = 0, cues = 0, closed = 0;
         const root = doc.createElement('div');
         doc.body.append(root);
-        const { tick } = win.mountBrewTimer(root, PLAN, () => here,
-            { now: () => now, cue: { unlock() {}, play() { cues += 1; }, close() { cues = -1; } } });
+        const { tick, dispose } = win.mountBrewTimer(root, PLAN,
+            { now: () => now, cue: { unlock() {}, play() { cues += 1; }, close() { closed += 1; } } });
         const text = sel => root.querySelector(sel).textContent.trim();
         expect(text('.brew-timer-step')).toBe('悶蒸，注到 45 g');
         expect(root.querySelector('#brew-done').hidden).toBe(true);
@@ -44,9 +44,31 @@ describe('計時', () => {
         expect(cues).toBe(1);
         now = 125_000; tick();
         expect(text('.brew-timer-step')).toBe('完成');
-        expect(root.querySelector('#brew-done').getAttribute('href')).toBe('#/new/cupping?plan=p1&time=125');
-        here = false; tick();
-        expect(cues).toBe(-1);
+        // 還在滴：要自己按停，記下的才是實際時間
+        expect(root.querySelector('#brew-done').hidden).toBe(true);
+        now = 130_000;
+        root.querySelector('#brew-toggle').click();
+        now = 500_000; tick();
+        expect(root.querySelector('#brew-done').getAttribute('href')).toBe('#/new/cupping?plan=p1&time=130');
+        dispose();
+        expect(closed).toBe(1);
+    });
+
+    it('暫停後離開頁面也會收掉聲音；忘了按停會自動停', async () => {
+        let now = 0;
+        const root = doc.createElement('div');
+        doc.body.append(root);
+        const { tick } = win.mountBrewTimer(root, PLAN, { now: () => now, cue: { unlock() {}, play() {}, close() {} } });
+        root.querySelector('#brew-toggle').click();
+        now = 800_000; tick();
+        expect(root.querySelector('#brew-toggle').textContent).toBe('繼續');
+        let cleaned = 0;
+        win.eval('routeCleanup = null');
+        win.countCleanup = () => { cleaned += 1; };
+        win.eval('routeCleanup = countCleanup');
+        await win.renderRoute();
+        await win.renderRoute();
+        expect(cleaned).toBe(1);
     });
 });
 

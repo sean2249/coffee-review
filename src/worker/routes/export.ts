@@ -26,7 +26,8 @@ routes.get('/api/export', async (c) => {
         table,
         rowsToDto(table, results[i].results.map(withoutOwner)),
     ]));
-    return c.json({ exported_at: new Date().toISOString(), ...tables, shops: results[OWNED.length].results });
+    // user_id：前端存離線副本前要核對這份真的是目前登入的人的。
+    return c.json({ exported_at: new Date().toISOString(), user_id: userId, ...tables, shops: results[OWNED.length].results });
 });
 
 function withoutOwner(row: Row): Row {
