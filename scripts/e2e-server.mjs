@@ -3,6 +3,7 @@
 // 與 trigger、塞一家假店家，再在固定 port 啟動 wrangler dev。身分是 open 模式的假帳號。
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,7 +12,8 @@ const PORT = process.env.E2E_PORT || '8790';
 // 每個 port 一份資料：手機版和桌面版可以各開一個 port 同時跑。
 const STATE = path.join(root, '.wrangler', `e2e-state-${PORT}`);
 // 直接用 node 跑 wrangler：Windows 的 npx 是 npx.cmd，spawn 找不到。
-const WRANGLER = path.join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+// 用 Node 的解析找，worktree 沒有自己的 node_modules 時會往上層找。
+const WRANGLER = path.join(path.dirname(createRequire(import.meta.url).resolve('wrangler/package.json')), 'bin', 'wrangler.js');
 const wrangler = (...args) => execFileSync(process.execPath, [WRANGLER, ...args], { cwd: root, stdio: 'inherit' });
 
 fs.rmSync(STATE, { recursive: true, force: true });

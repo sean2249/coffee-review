@@ -481,7 +481,7 @@ const bootRequests = new Map();
 // 第一頁要的資料不必等身分回來才開始抓，省一趟往返；沒登入時 Worker 照樣擋。
 function warmBoot() {
     const { parts, query } = parseHash();
-    if (['me', 'new', 'plans'].includes(parts[0])) return;
+    if (['me', 'new', 'plans'].includes(parts[0]) || (parts[0] === 'shops' && parts[1])) return;
     const paths = ['/api/shops'];
     if (!parts.length || parts[0] === 'records') {
         const type = ['cupping', 'tasting', 'session'].includes(query.type) ? query.type : 'all';

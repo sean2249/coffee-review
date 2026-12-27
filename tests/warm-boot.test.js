@@ -28,6 +28,12 @@ describe('開頁時提早抓第一頁的資料', () => {
         expect(seen).toEqual(['/api/shops']);
     });
 
+    it('單一店家頁用不到整份店家清單', () => {
+        win.location.hash = '#/shops/a';
+        win.warmBoot();
+        expect(seen).toEqual([]);
+    });
+
     it('設定頁不需要這些資料', () => {
         win.location.hash = '#/me';
         win.warmBoot();

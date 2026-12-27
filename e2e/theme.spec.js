@@ -9,6 +9,10 @@ for (const scheme of ['light', 'dark']) test(`${scheme}：各頁文字對比都�
     const ids = await seedAll(request);
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     const problems = [];
+    // 顏色漸變到一半時掃到會誤判
+    await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+        document.head.append(Object.assign(document.createElement('style'), { textContent: '*{transition:none!important}' }));
+    }));
     for (const hash of ['records', 'new', 'new/cupping', 'new/tasting', 'new/session', `cupping/${ids.cupping}`,
         `tasting/${ids.tasting}`, `session/${ids.session}`, `session/${ids.session}/edit`, 'shops', 'shops/e2e-shop',
         'plans', 'plans/builtin-hoffmann-ultimate-v60', 'plans/new', 'stats', 'me']) {

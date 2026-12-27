@@ -107,7 +107,7 @@
 
     --text-primary: #eceef0;
     --text-secondary: #b8bfc7;
-    --text-muted: #9aa3ad;
+    --text-muted: #a0a9b3;
     --text-dim: #7d8791;
 
     --border: #2c3137;
@@ -374,6 +374,8 @@ button.card-title {
     --bs-btn-active-color: var(--accent-fg);
     --bs-btn-active-bg: var(--accent-hover);
     --bs-btn-active-border-color: var(--accent-hover);
+    --bs-btn-disabled-color: var(--accent);
+    --bs-btn-disabled-border-color: var(--accent);
 }
 .btn-info { background-color: #475569; border-color: #475569; color: #fff; }
 .btn-info:hover { background-color: #334155; border-color: #334155; color: #fff; }
