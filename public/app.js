@@ -2150,15 +2150,17 @@ function pageTitle(parts) {
 
 // 換頁：分頁標題換成這一頁，焦點移到（看不見的）標題，讓螢幕閱讀器念出來。
 // 第一次載入不搶焦點；同一頁重畫（重新同步、重新載入）也不動。
-let announcedHash = null;
+let announcedPage = null;
 function announceRoute(parts) {
     const title = pageTitle(parts);
     document.title = `${title} · ${APP_NAME}`;
     const heading = document.getElementById('page-title');
     if (!heading) return;
     heading.textContent = title;
-    if (announcedHash !== null && announcedHash !== location.hash) heading.focus({ preventScroll: true });
-    announcedHash = location.hash;
+    // 只看路徑：搜尋與篩選會改網址的參數，那不算換頁。
+    const page = parts.join('/');
+    if (announcedPage !== null && announcedPage !== page) heading.focus({ preventScroll: true });
+    announcedPage = page;
 }
 
 function updateTabbarActive() {
