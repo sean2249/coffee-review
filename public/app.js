@@ -483,7 +483,7 @@ const bootRequests = new Map();
 // 第一頁要的資料不必等身分回來才開始抓，省一趟往返；沒登入時 Worker 照樣擋。
 function warmBoot() {
     const { parts, query } = parseHash();
-    if (['me', 'new', 'plans'].includes(parts[0])) return;
+    if (['me', 'new', 'plans'].includes(parts[0]) || (parts[0] === 'shops' && parts[1])) return;
     const paths = ['/api/shops'];
     if (!parts.length || parts[0] === 'records') {
         const type = ['cupping', 'tasting', 'session'].includes(query.type) ? query.type : 'all';
@@ -2059,8 +2059,16 @@ function recordHref(r) {
 
 // ─── Records list filtering ──────────────────────────────────────────────────
 // 進階篩選一律在前端套用（記錄量級小，且日期欄位依類型而異）。
+// created_at 是 UTC 時間戳，要換成裝置時區的日期：台灣早上 8 點前存的，UTC 還是前一天。
+function localDateStr(iso) {
+    if (!iso || iso.length <= 10) return iso || '';
+    const d = new Date(iso);
+    const pad = n => String(n).padStart(2, '0');
+    return Number.isNaN(+d) ? '' : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function recordDateStr(r) {
-    return (recordDateIso(r) || '').slice(0, 10);
+    return localDateStr(recordDateIso(r));
 }
 
 // 全文搜尋：kw 已去頭尾空白並轉小寫，整串當一個子字串比對。回傳第一個命中的
@@ -2729,8 +2737,7 @@ async function viewRecordDetail(root, { mode, recordId }) {
         const planStatus = await brewPlanStatus(r);
         if (!isCurrent()) return;
         root.innerHTML = renderRecordDetail(mode, r, { planStatus });
-        const shareBtn = document.getElementById('detail-share');
-        shareBtn.addEventListener('click', () => shareRecordCard(mode, r, shareBtn));
+        document.getElementById('detail-share')?.addEventListener('click', () => openShareDialog(mode, r));
     } catch (e) {
         console.error(e);
         if (!isCurrent()) return;
@@ -2767,7 +2774,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
             </a>
             <span class="detail-back-actions">
                 ${mode === 'cupping' ? `<a class="btn btn-sm btn-outline-secondary" href="#/new/cupping?from=${enc(r.id)}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>再沖</a>` : ''}
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="detail-share"><i class="bi bi-box-arrow-up" aria-hidden="true"></i>分享</button>
+                ${tier ? '<button type="button" class="btn btn-sm btn-outline-secondary" id="detail-share"><i class="bi bi-box-arrow-up" aria-hidden="true"></i>分享</button>' : ''}
                 <span class="record-card-type-badge type-${mode}">${TYPE_LABELS[mode]}</span>
             </span>
         </div>
@@ -3160,10 +3167,7 @@ function scoreDistribution(flat) {
 // recordDateIso 的月份（YYYY-MM）。visit_date / session_date 是純日期字串，直接取前 7 字；
 // fallback 的 created_at 是 UTC 時間戳，要換成裝置時區的月份，才和以 now 算出的「本月」一致。
 function recordMonthKey(r) {
-    const iso = recordDateIso(r) || '';
-    if (iso.length <= 10) return iso.slice(0, 7);
-    const d = new Date(iso);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return recordDateStr(r).slice(0, 7);
 }
 
 // 最近 12 個曆月（由舊到新，最後一個是 now 的月份），依 recordMonthKey 分組；
@@ -3424,14 +3428,14 @@ function drawShareCard(ctx, m) {
     const { width: W, height: H } = SHARE_SIZE;
     const pad = 84;
     const probe = document.createElement('span');
-    if (m.tier) probe.className = m.tier.cssClass;
+    probe.className = m.tier.cssClass;
     document.body.appendChild(probe);
     const css = getComputedStyle(probe);
-    const tierBg = css.getPropertyValue('--tier-bg').trim() || '#6b7280';
-    const tierFg = css.getPropertyValue('--tier-fg').trim() || '#ffffff';
+    const tierBg = css.getPropertyValue('--tier-bg').trim();
+    const tierFg = css.getPropertyValue('--tier-fg').trim();
     probe.remove();
     // F 的底色太淡，線條與文字改用它的深色前景。
-    const ink = m.tier?.id === 'f' ? tierFg : tierBg;
+    const ink = m.tier.id === 'f' ? tierFg : tierBg;
     const font = (size, weight = 400) => { ctx.font = `${weight} ${size}px ${SHARE_FONT}`; };
     const text = (s, x, y, color, align = 'left') => {
         ctx.fillStyle = color;
@@ -3439,9 +3443,12 @@ function drawShareCard(ctx, m) {
         ctx.fillText(s, x, y);
     };
     const pill = (x, y, w, h, color) => {
+        // 不用 ctx.roundRect：Safari 15 沒有。
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.roundRect(x, y, w, h, h / 2);
+        ctx.arc(x + h / 2, y + h / 2, h / 2, Math.PI / 2, -Math.PI / 2);
+        ctx.arc(x + w - h / 2, y + h / 2, h / 2, -Math.PI / 2, Math.PI / 2);
+        ctx.closePath();
         ctx.fill();
     };
 
@@ -3454,7 +3461,10 @@ function drawShareCard(ctx, m) {
     font(34, 600);
     text([m.type, m.date].filter(Boolean).join(' · '), pad, 118, '#5f6672');
     font(66, 800);
-    const titleWidth = W - pad * 2 - (m.score ? 290 : 0);
+    const radar = radarGeometry(m.values, { cx: W / 2, cy: m.flavors.length || m.note ? 720 : 800, radius: 250 });
+    // 沒有雷達圖（早期的紀錄）就把分數放大放中間，不留一塊空白。
+    const scoreInMiddle = !radar;
+    const titleWidth = W - pad * 2 - (scoreInMiddle ? 0 : 300);
     const titleLines = wrapText(ctx, m.title, titleWidth, 2);
     titleLines.forEach((line, i) => text(line, pad, 208 + i * 78, '#111418'));
     let y = 208 + (titleLines.length - 1) * 78;
@@ -3463,17 +3473,15 @@ function drawShareCard(ctx, m) {
         y += 56;
         text(fitText(ctx, line, titleWidth), pad, y, '#4b5563');
     }
-    if (m.score) {
-        font(108, 800);
-        text(m.score, W - pad, 214, ink, 'right');
-        const name = m.tier.name;
-        font(36, 700);
-        const w = ctx.measureText(name).width + 56;
-        pill(W - pad - w, 244, w, 62, tierBg);
-        text(name, W - pad - w / 2, 288, tierFg, 'center');
-    }
+    font(scoreInMiddle ? 300 : 104, 800);
+    text(m.score, scoreInMiddle ? W / 2 : W - pad, scoreInMiddle ? 780 : 214, ink, scoreInMiddle ? 'center' : 'right');
+    font(36, 700);
+    const tierWidth = ctx.measureText(m.tier.name).width + 56;
+    const tierX = scoreInMiddle ? (W - tierWidth) / 2 : W - pad - tierWidth;
+    const tierY = scoreInMiddle ? 850 : 244;
+    pill(tierX, tierY, tierWidth, 62, tierBg);
+    text(m.tier.name, tierX + tierWidth / 2, tierY + 44, tierFg, 'center');
 
-    const radar = radarGeometry(m.values, { cx: W / 2, cy: 720, radius: 250 });
     if (radar) {
         const path = points => {
             ctx.beginPath();
@@ -3524,31 +3532,88 @@ function drawShareCard(ctx, m) {
     text('Coffee Review', W / 2, H - 40, '#5f6672', 'center');
 }
 
-function shareCardBlob(mode, r) {
+function shareCardBlob(mode, r, { withNote }) {
     const canvas = Object.assign(document.createElement('canvas'), SHARE_SIZE);
-    drawShareCard(canvas.getContext('2d'), shareCardModel(mode, r));
+    const model = shareCardModel(mode, r);
+    drawShareCard(canvas.getContext('2d'), withNote ? model : { ...model, note: '' });
     return new Promise((resolve, reject) => {
         canvas.toBlob(b => (b ? resolve(b) : reject(new Error('toBlob returned null'))), 'image/png');
     });
 }
 
-// 能分享檔案的裝置開系統分享選單，其他裝置下載。使用者自己關掉選單不算失敗。
-async function shareRecordCard(mode, r, btn) {
-    btn.disabled = true;
-    try {
-        const name = `coffee-review-${recordDateStr({ ...r, _type: mode }) || todayLocalIso()}.png`;
-        const file = new File([await shareCardBlob(mode, r)], name, { type: 'image/png' });
-        if (navigator.canShare?.({ files: [file] })) {
-            await navigator.share({ files: [file] });
+// 先看到圖再決定要不要送出去。備註是寫給自己看的，預設不放上圖卡。
+// 圖在按「分享」之前就畫好：iOS 只有在點擊當下才准開分享選單，點了再畫會太晚。
+function openShareDialog(mode, r) {
+    const opener = document.activeElement;
+    const name = `coffee-review-${recordDateStr({ ...r, _type: mode }) || todayLocalIso()}.png`;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop-custom';
+    backdrop.innerHTML = `
+        <div class="modal-shell" role="dialog" aria-modal="true" aria-labelledby="share-title">
+            <header class="modal-header">
+                <h3 id="share-title">分享圖卡</h3>
+                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            </header>
+            <div class="modal-body">
+                <img class="share-preview" alt="圖卡預覽" width="${SHARE_SIZE.width}" height="${SHARE_SIZE.height}">
+                ${r.notes ? `<label class="share-note"><input type="checkbox" class="form-check-input" id="share-with-note">放上備註</label>` : ''}
+                <button type="button" class="btn btn-primary w-100" id="share-go" disabled>產生中…</button>
+            </div>
+        </div>`;
+    document.body.appendChild(backdrop);
+    document.body.classList.add('modal-open-custom');
+    const restoreBackground = inertBackground(backdrop);
+    const img = backdrop.querySelector('.share-preview');
+    const go = backdrop.querySelector('#share-go');
+    let file = null;
+    let drawSeq = 0;
+
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    function close() {
+        URL.revokeObjectURL(img.src);
+        backdrop.remove();
+        document.body.classList.remove('modal-open-custom');
+        document.removeEventListener('keydown', onKey);
+        restoreBackground();
+        if (opener?.isConnected) opener.focus?.();
+    }
+    const canShare = () => !!navigator.canShare?.({ files: [file] });
+    async function draw() {
+        const seq = ++drawSeq;
+        go.disabled = true;
+        try {
+            const withNote = !!backdrop.querySelector('#share-with-note')?.checked;
+            const blob = await shareCardBlob(mode, r, { withNote });
+            if (seq !== drawSeq || !backdrop.isConnected) return;
+            file = new File([blob], name, { type: 'image/png' });
+            URL.revokeObjectURL(img.src);
+            img.src = URL.createObjectURL(blob);
+            go.textContent = canShare() ? '分享' : '下載圖片';
+            go.disabled = false;
+        } catch (e) {
+            if (seq === drawSeq) showFailureToast('產生圖卡', e);
+        }
+    }
+    async function send() {
+        if (!canShare()) {
+            downloadFile(file, name);
+            showToast('圖卡已下載');
             return;
         }
-        downloadFile(file, name);
-        showToast('圖卡已下載');
-    } catch (e) {
-        if (e.name !== 'AbortError') showFailureToast('產生圖卡', e);
-    } finally {
-        btn.disabled = false;
+        try {
+            await navigator.share({ files: [file] });
+        } catch (e) {
+            // AbortError = 使用者自己關掉分享選單。其他情況（系統不准）改成下載。
+            if (e.name !== 'AbortError') downloadFile(file, name);
+        }
     }
+    go.addEventListener('click', send);
+    backdrop.querySelector('#share-with-note')?.addEventListener('change', draw);
+    backdrop.querySelector('.modal-close').addEventListener('click', close);
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
+    document.addEventListener('keydown', onKey);
+    backdrop.querySelector('.modal-close').focus();
+    draw();
 }
 
 function downloadFile(blob, name) {
@@ -3645,9 +3710,10 @@ function gradeCard(entry, grade, today) {
 
 // 這一輪的卡：到期的先（越早到期越前面），不夠再補沒看過的。
 function pickCards(cards, progress, today, { limit = CARDS_PER_ROUND, random = Math.random } = {}) {
-    const due = cards.filter(c => progress[c.id] && progress[c.id].due <= today)
+    const seen = c => Number.isFinite(progress[c.id]?.due); // 存壞的當作沒看過
+    const due = cards.filter(c => seen(c) && progress[c.id].due <= today)
         .sort((a, b) => progress[a.id].due - progress[b.id].due);
-    const fresh = cards.filter(c => !progress[c.id])
+    const fresh = cards.filter(c => !seen(c))
         .map(card => ({ card, order: random() }))
         .sort((a, b) => a.order - b.order)
         .map(x => x.card);
@@ -3690,25 +3756,34 @@ function cardMarkup(card, flipped) {
     </div>` : '<button type="button" class="btn btn-primary flashcard-flip" id="card-flip">先想一下，再翻面</button>'}`;
 }
 
+// 還沒到期的裡面最早的那張是幾天後；沒有就是 null。
+function daysUntilNextCard(cards, progress, today) {
+    const days = cards.map(c => progress[c.id]?.due - today).filter(n => n > 0);
+    return days.length ? Math.min(...days) : null;
+}
+
+// decks.records 是 null = 記錄讀不到。
 function mountFlashcards(root, decks) {
-    const today = localDayNumber();
+    let today = localDayNumber();
     const progress = loadCardProgress();
     const s = { deck: 'terms', queue: [], total: 0, done: 0, flipped: false };
     const start = deck => {
+        today = localDayNumber(); // 開著過了午夜，換題組或再來一輪就用新的日期
         s.deck = deck;
-        s.queue = pickCards(decks[deck], progress, today);
+        s.queue = pickCards(decks[deck] || [], progress, today);
         s.total = s.queue.length;
         s.done = 0;
         s.flipped = false;
     };
     const emptyText = () => {
+        if (s.deck === 'records' && !decks.records) return '讀不到記錄，請重新整理再試一次。';
         if (s.deck === 'records' && !decks.records.length) return '還沒有記過風味的記錄。評分時展開「香氣」或「風味」就能勾選。';
         if (s.total) return `這一輪 ${s.total} 張都看完了。`;
-        return '今天沒有要複習的，明天再來。';
+        return `今天沒有要複習的，下一張在 ${daysUntilNextCard(decks[s.deck], progress, today)} 天後。`;
     };
     const draw = focus => {
         const card = s.queue[0];
-        const more = !card && pickCards(decks[s.deck], progress, today).length > 0;
+        const more = !card && pickCards(decks[s.deck] || [], progress, today).length > 0;
         root.innerHTML = `${brewBackHeader('#/me', '風味練習')}
             <div class="flashcard-bar">
                 <div class="stats-toggle" role="group" aria-label="題目來源">${CARD_DECKS.map(([id, label]) =>
@@ -3730,7 +3805,7 @@ function mountFlashcards(root, decks) {
         const grade = e.target.closest('[data-grade]')?.dataset.grade;
         if (!grade) return;
         const card = s.queue.shift();
-        progress[card.id] = gradeCard(progress[card.id], grade, today);
+        progress[card.id] = gradeCard(progress[card.id], grade, localDayNumber());
         saveCardProgress(progress);
         if (grade === 'again') s.queue.push(card);
         else s.done += 1;
@@ -3748,12 +3823,12 @@ async function viewFlashcards(root) {
     // 讀不到記錄時，咖啡詞彙照樣能練。
     const records = await api.listRecords({ type: 'all', withSearch: true }).catch(e => {
         console.error(e);
-        return [];
+        return null;
     });
     if (!isCurrent()) return;
     const host = document.createElement('div');
     root.replaceChildren(host);
-    mountFlashcards(host, { terms: FLASHCARDS, records: recordCards(records) });
+    mountFlashcards(host, { terms: FLASHCARDS, records: records && recordCards(records) });
 }
 
 // ─── View: 照著計劃沖 (#/plans/<id>/brew) ────────────────────────────────────

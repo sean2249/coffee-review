@@ -107,7 +107,7 @@
 
     --text-primary: #eceef0;
     --text-secondary: #b8bfc7;
-    --text-muted: #9aa3ad;
+    --text-muted: #a0a9b3;
     --text-dim: #7d8791;
 
     --border: #2c3137;
@@ -374,6 +374,8 @@ button.card-title {
     --bs-btn-active-color: var(--accent-fg);
     --bs-btn-active-bg: var(--accent-hover);
     --bs-btn-active-border-color: var(--accent-hover);
+    --bs-btn-disabled-color: var(--accent);
+    --bs-btn-disabled-border-color: var(--accent);
 }
 .btn-info { background-color: #475569; border-color: #475569; color: #fff; }
 .btn-info:hover { background-color: #334155; border-color: #334155; color: #fff; }
@@ -2990,6 +2992,9 @@ a.brew-plan-ref .brew-plan-summary-name { color: var(--accent); flex: 1; }
 .radar-label { fill: var(--text-secondary); font-size: 12px; font-weight: 600; }
 .detail-back-actions { display: inline-flex; align-items: center; gap: 0.6rem; }
 .detail-back-actions .btn { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 36px; }
+
+.share-preview { display: block; width: auto; max-width: 100%; height: auto; max-height: 52vh; margin: 0 auto 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.share-note { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
 
 /* ───── 風味練習（閃卡） ───────────────────────────────────────────────── */
 .flashcard-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }

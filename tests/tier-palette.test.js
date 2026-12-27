@@ -68,6 +68,10 @@ describe('等級顏色只有一個來源', () => {
         }
     });
 
+    it('雷達圖用等級的文字色', () => {
+        expect(CSS).toMatch(/\.radar\s*\{[^}]*var\(--tier-ink\b/);
+    });
+
     // jsdom 算不出樣式，所以直接看規則：每個顯示等級的元件都要讀 --tier-bg。
     it.each([
         '.record-card-medal', '.filter-tier-row .filter-chip', '.filter-tier-row .filter-chip.selected',

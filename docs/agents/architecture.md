@@ -10,11 +10,14 @@ section for the area you are about to change.
 | Route | View |
 |---|---|
 | `#/records` (default) | List with type + shop filters |
-| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable |
+| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable. `?shop=` prefills the shop; cupping also takes `?from=<record id>` (再沖) and `?plan=<id>` |
 | `#/cupping/<id>` / `#/tasting/<id>` | Read-only detail (no edit/delete UI) |
 | `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
 | `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
-| `#/me` | 設定 (code still says account): email card + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/me` | 設定 (code still says account): email card + 外觀 (theme, `public/theme.js`) + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/beans` / `#/beans/<name>` | 我的豆子: records grouped by normalized bean name (`beanKey`), brew settings vs score |
+| `#/plans/<id>/brew` | Brew timer for a plan; ends in `#/new/cupping?plan=<id>&time=<seconds>` |
+| `#/cards` | 風味練習: spaced flash cards (coffee terms, or the user's own records); progress is in localStorage |
 | `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
 | `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
 
@@ -42,6 +45,9 @@ a missing row (matching the old `.maybeSingle()`), so app.js never handles statu
 literally cannot send them: `src/worker/lib/columns.ts` is a per-table write whitelist.
 `test/worker/` has a "can't see another user's data" case for every owned table; keep it
 that way.
+
+`GET /api/export` returns every owned table plus the shops they mention (設定 → 匯出).
+A new owned table goes in its `OWNED` list.
 
 ## 沖煮 / 品鑑 form and scoring
 
@@ -163,8 +169,9 @@ independently.
 **Tier (徽章) colors.** The palette is `--t1-*` … `--t7-*` in `styles.css` `:root` (色調
 「深沉」 lightened by OKLCH L +0.08 and chroma ×0.75, author 2026-11-28; #173): `bg` (solid), `fg` (text on solid), `tint` (light background). The **tier
 palette** block right after it maps each `tier.cssClass` (`.t-f` … `.t-ss`) to `--tier-bg`,
-`--tier-fg`, `--tier-tint`, and for F (too pale to write with) `--tier-ink`; text on white or
-on the tint reads `var(--tier-ink, var(--tier-bg))`. Tiers in `totalScoreTiers` carry
+`--tier-fg`, `--tier-tint` and `--tier-ink` (the text color on white or on the tint: the solid
+color, except F, too pale to write with, and the dark theme, which sets its own `--t*-ink` and
+`--t*-tint`). Text on white or on the tint reads `var(--tier-ink, var(--tier-bg))`. Tiers in `totalScoreTiers` carry
 `cssClass` and `medal` (the letter), no color.
 
 The treatment depends on the place (#173): **solid** for the list badge, stats and the
@@ -190,6 +197,8 @@ Places that show a tier today (keep this list current):
 | 沖煮 / 品鑑 detail page | `renderRecordDetail` | `.tier-badge.is-tint` |
 | 杯測 form: collapsed cup score summary | `refreshSessionSummaries` | `#cup-score-summary` |
 | 杯測 detail: per-cup score, ranking | `renderSessionCupDetail`, `renderCupRanking` | `.session-cup-score`, `.cup-ranking-score` |
+| 雷達圖 (detail pages, #24) | `radarMarkup` | `.radar` |
+| Share card (canvas, #35) | `drawShareCard` | reads `--tier-bg` / `--tier-fg` from a probe element |
 | 杯測 reveal cards | `renderRevealCardHead` | `.reveal-cup-medal` |
 
 `tests/tier-palette.test.js` fails if a tier gets a color property, if `app.js` reads
@@ -203,6 +212,11 @@ The rendered colors are checked end to end: `e2e/tiers.spec.js` and `e2e/session
 palette written in #173.
 `tests/single-source.test.js` ties Bootstrap's danger variables (and `--bs-danger-rgb`'s
 numbers) to `--danger`.
+
+**Dark theme** (#33): `theme.js` (loaded before the CSS) sets `data-theme` on `<html>`;
+`:root[data-theme="dark"]` in `styles.css` only overrides tokens. A component with a hardcoded
+color breaks one of the two themes: use a token. Text on a flavor color uses
+`flavorTextColor` (`--ft-fg`). `e2e/theme.spec.js` checks WCAG AA on every page in both.
 
 ## Shop notes
 
