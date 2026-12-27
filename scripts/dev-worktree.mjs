@@ -9,6 +9,7 @@
 import { execSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,7 +90,9 @@ if (busy) {
 if (!process.argv.includes('--setup')) {
     // 直接用 node 跑 wrangler：Windows 的 npx 是 npx.cmd，spawn 找不到。
     const [, ...args] = wranglerArgs(port);
-    spawn(process.execPath, [path.join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args], { cwd: root, stdio: 'inherit' })
+    // 用 Node 的解析找，worktree 沒有自己的 node_modules 時會往上層找。
+    const wrangler = path.join(path.dirname(createRequire(import.meta.url).resolve('wrangler/package.json')), 'bin', 'wrangler.js');
+    spawn(process.execPath, [wrangler, ...args], { cwd: root, stdio: 'inherit' })
         .on('error', err => {
             console.error(`啟動 wrangler 失敗：${err.message}`);
             process.exit(1);
