@@ -781,7 +781,21 @@ function installRowMarkup(install) {
 // ─── View: 設定 ──────────────────────────────────────────────────────────────
 // Cloudflare Access 的 application token 只帶 email，沒有姓名與頭像
 // （那些要另外打 get-identity，為了一張頭像不值得多一次 subrequest）。
-function accountMarkup({ user, install = null }) {
+const THEME_OPTIONS = [['auto', '自動'], ['light', '淺色'], ['dark', '深色']];
+
+// 偏好的讀寫在 theme.js（要比樣式先跑）；這裡只有設定頁的切換列。
+function themeRowMarkup(theme) {
+    if (!theme) return '';
+    return `<div class="list-group-item account-row">
+        <div class="theme-row"><i class="bi bi-circle-half"></i><span id="theme-label">外觀</span>
+            <div class="stats-toggle" role="group" aria-labelledby="theme-label">${THEME_OPTIONS.map(([id, label]) =>
+        `<button type="button" class="stats-toggle-btn" data-theme-pref="${id}" aria-pressed="${id === theme}">${label}</button>`).join('')}</div>
+        </div>
+        <p class="account-row-hint">自動：跟著手機或電腦的系統設定。</p>
+    </div>`;
+}
+
+function accountMarkup({ user, install = null, theme = null }) {
     if (!user) {
         return `<div class="card account-card"><div class="card-body text-center">
             <i class="bi bi-person-circle account-avatar-placeholder"></i>
@@ -802,6 +816,7 @@ function accountMarkup({ user, install = null }) {
         <a class="list-group-item list-group-item-action account-row" href="#/stats">
             <div class="account-row-main"><i class="bi bi-bar-chart-line"></i>我的數據<i class="bi bi-chevron-right account-row-end"></i></div>
         </a>
+        ${themeRowMarkup(theme)}
         ${installRowMarkup(install)}
     </div>
     <div class="list-group account-list">
@@ -812,7 +827,13 @@ function accountMarkup({ user, install = null }) {
 }
 
 function viewAccount(root) {
-    root.innerHTML = accountMarkup({ user: state.user, install: currentInstallStatus() });
+    root.innerHTML = accountMarkup({
+        user: state.user, install: currentInstallStatus(), theme: window.coffeeTheme?.get(),
+    });
+    root.querySelectorAll('[data-theme-pref]').forEach(btn => btn.addEventListener('click', () => {
+        window.coffeeTheme.set(btn.dataset.themePref);
+        root.querySelectorAll('[data-theme-pref]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    }));
     document.getElementById('account-signin')?.addEventListener('click', retrySignIn);
     document.getElementById('account-signout')?.addEventListener('click', signOutUser);
     document.getElementById('account-install-btn')?.addEventListener('click', promptInstall);
@@ -971,7 +992,7 @@ function statsFlavorMarkup(categories) {
         } else if (h >= 20 && w >= nameW) {
             text = `<text class="stats-flavor-name" x="${cx}" y="${cy + 4}" text-anchor="middle">${name}</text>`;
         }
-        return `<g><title>${name} ${b.count} 次</title>
+        return `<g fill="${flavorTextColor(b.color)}"><title>${name} ${b.count} 次</title>
             <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${b.color}"></rect>${text}</g>`;
     }).join('');
     const label = `風味類別占比：${items.map(c => `${escapeHtml(c.name)} ${c.count} 次`).join('、')}`;
@@ -2767,7 +2788,7 @@ function renderDetailAdjustments(mode, r) {
     const legacy = !isAdjustmentRecord(mode, r);
     const flavorChips = ids => (Array.isArray(ids) ? ids : [])
         .map(decodeFlavorMeta).filter(Boolean)
-        .map(m => `<span class="detail-flavor-chip" style="--ft-color:${m.color}">${escapeHtml(m.name)}</span>`).join('');
+        .map(m => `<span class="detail-flavor-chip" style="${flavorChipStyle(m.color)}">${escapeHtml(m.name)}</span>`).join('');
     return `<div class="detail-adjust-list">${adjustmentFields.map(f => {
         const data = (legacy && f.key === 'aroma' ? r.observation?.aroma : r.evaluations?.[f.key]) || {};
         const chips = flavorChips(data.flavors);
@@ -3214,6 +3235,20 @@ function formatShopLocation(location) {
         .replace(/^(台灣|臺灣)/, '')
         .replace(/^[一-龥]{2,3}[縣市](?=[一-龥]{1,3}[區鄉鎮市])/, '')
         .trim();
+}
+
+// 風味色塊上的字用黑或白，看哪個對比高（柑橘的黃底配白字只有 2.1）。
+function flavorTextColor(hex) {
+    const [r, g, b] = [1, 3, 5].map(i => {
+        const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return 1.05 / (luminance + 0.05) >= 4.5 ? '#ffffff' : '#000000';
+}
+
+function flavorChipStyle(color) {
+    return `--ft-color:${color};--ft-fg:${flavorTextColor(color)}`;
 }
 
 function decodeFlavorMeta(id) {
@@ -4491,6 +4526,7 @@ function makeTag({ text, id, color, selected, onClick }) {
     tag.className = 'flavor-tag' + (selected ? ' selected' : '');
     tag.dataset.flavorId = id;
     tag.style.setProperty('--ft-color', color);
+    tag.style.setProperty('--ft-fg', flavorTextColor(color));
     tag.setAttribute('aria-pressed', selected ? 'true' : 'false');
     tag.innerText = text;
     tag.addEventListener('click', onClick);
@@ -6416,7 +6452,7 @@ function renderShopSummaryCard(summary) {
     };
 
     const flavorChips = topFlavors
-        .map(f => `<span class="detail-flavor-chip" style="--ft-color:${f.color}">${escapeHtml(f.name)} ×${f.count}</span>`)
+        .map(f => `<span class="detail-flavor-chip" style="${flavorChipStyle(f.color)}">${escapeHtml(f.name)} ×${f.count}</span>`)
         .join('');
 
     const recordsHtml = [scoreLink(highest, '最高'), scoreLink(lowest, '最低')].join('');

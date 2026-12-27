@@ -15,8 +15,8 @@
     /* Text */
     --text-primary: #111418;
     --text-secondary: #4b5563;
-    --text-muted: #6b7280;
-    --text-dim: #9ca3af;
+    --text-muted: #5f6672;
+    --text-dim: #6b7280;
 
     /* Borders */
     --border: #e5e7eb;
@@ -28,6 +28,11 @@
     --accent-soft: #d3e3e3;
     --accent-tint: rgba(14, 77, 77, 0.10);
     --accent-fg: #ffffff;
+
+    /* 疊在卡片上的淡底、對話框遮罩 */
+    --overlay-1: rgba(0, 0, 0, 0.035);
+    --overlay-2: rgba(0, 0, 0, 0.06);
+    --backdrop: rgba(17, 20, 24, 0.45);
 
     /* Shadow */
     --shadow-sm: 0 1px 2px rgba(17, 20, 24, 0.05);
@@ -60,6 +65,7 @@
     /* 沖煮計劃（#146）：注水＝低彩度鋼藍、等待＝灰、水溫＝磚紅 */
     --brew-pour: #2f6b8f;
     --brew-pour-bg: #e4edf3;
+    --brew-pour-fg: #ffffff;
     --brew-rail: #a9c4d6;
     --brew-wait: #c4c8ce;
     --brew-temp: #b4532a;
@@ -72,6 +78,7 @@
     /* 錯誤 / 危險（錯誤訊息、刪除、錯誤 toast）：全 app 只用這一組紅 */
     --danger: #b42318;
     --danger-strong: #842029;
+    --danger-fg: #ffffff;
     --danger-bg: #fef3f3;
     --danger-border: #f5c2c0;
 
@@ -87,17 +94,90 @@
     --adj-none: #c4c8ce;
 }
 
+/* ───── Dark theme ───────────────────────────────────────────────────── */
+/* theme.js 在 <html> 上掛 data-theme。只換 token：等級的實心徽章不變，淡底與淡底上的字
+   （--t*-tint / --t*-ink）換成深色版。文字對比由 e2e/theme.spec.js 檢查。 */
+:root[data-theme="dark"] {
+    --bg-page: #111315;
+    --bg-card: #1a1d21;
+    --bg-soft: #22262b;
+    --bg-elevated: #1f2328;
+    --bg-muted: #2a2f35;
+    --bg-muted-hover: #343a41;
+
+    --text-primary: #eceef0;
+    --text-secondary: #b8bfc7;
+    --text-muted: #9aa3ad;
+    --text-dim: #7d8791;
+
+    --border: #2c3137;
+    --border-strong: #454c54;
+
+    --accent: #5cb8b2;
+    --accent-hover: #79cbc5;
+    --accent-soft: #1f4644;
+    --accent-tint: rgba(92, 184, 178, 0.15);
+    --accent-fg: #0b1f1f;
+
+    --overlay-1: rgba(255, 255, 255, 0.04);
+    --overlay-2: rgba(255, 255, 255, 0.07);
+    --backdrop: rgba(0, 0, 0, 0.6);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+
+    --t1-tint: #2b2e33; --t1-ink: #d5d8dd;
+    --t2-tint: #262d33; --t2-ink: #aab6c0;
+    --t3-tint: #1e3223; --t3-ink: #93c79e;
+    --t4-tint: #1c2f3e; --t4-ink: #8dbde3;
+    --t5-tint: #2e2740; --t5-ink: #bbaadf;
+    --t6-tint: #3b2818; --t6-ink: #dda77f;
+    --t7-tint: #40231f; --t7-ink: #e8a9a2;
+
+    --brew-pour: #6fb0d6;
+    --brew-pour-bg: #1b2c38;
+    --brew-pour-fg: #0d1b24;
+    --brew-rail: #35566b;
+    --brew-wait: #555c65;
+    --brew-temp: #e58a5f;
+    --brew-temp-bg: #3a2318;
+
+    --danger: #ec7c72;
+    --danger-strong: #f4a098;
+    --danger-fg: #230805;
+    --danger-bg: #331a18;
+    --danger-border: #6b322d;
+    --bs-danger-rgb: 236, 124, 114;
+
+    --type-tasting-bg: #3a2f17;
+    --type-tasting-fg: #e0b95c;
+    --type-session-bg: #2c2747;
+    --type-session-fg: #b5a9ee;
+
+    --adj-none: #5a626b;
+
+    --bs-body-bg: var(--bg-card);
+    --bs-body-color: var(--text-primary);
+    --bs-border-color: var(--border);
+    --bs-secondary-color: var(--text-muted);
+}
+/* 焙烤、巧克力這類深色風味在深色卡片上會糊掉：加一圈淡淡的亮框 */
+:root[data-theme="dark"] .flavor-tag.selected,
+:root[data-theme="dark"] .detail-flavor-chip,
+:root[data-theme="dark"] .adjust-flavor-dot { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+
 /* ───── Tier palette ─────────────────────────────────────────────────── */
 /* 等級（徽章）顏色的唯一對照表：JS 只給 tier.cssClass，元件一律讀 --tier-bg / --tier-fg /
    --tier-tint，在白底或淡底上寫字讀 --tier-ink（F 的底色太淡，字改用它的深色前景）。
    不再各自對 t-* 上色。色盤本身是 :root 的 --t1-* … --t7-*。 */
-.t-f  { --tier-bg: var(--t1-bg); --tier-fg: var(--t1-fg); --tier-tint: var(--t1-tint); --tier-ink: var(--t1-fg); }
-.t-d  { --tier-bg: var(--t2-bg); --tier-fg: var(--t2-fg); --tier-tint: var(--t2-tint); }
-.t-c  { --tier-bg: var(--t3-bg); --tier-fg: var(--t3-fg); --tier-tint: var(--t3-tint); }
-.t-b  { --tier-bg: var(--t4-bg); --tier-fg: var(--t4-fg); --tier-tint: var(--t4-tint); }
-.t-a  { --tier-bg: var(--t5-bg); --tier-fg: var(--t5-fg); --tier-tint: var(--t5-tint); }
-.t-s  { --tier-bg: var(--t6-bg); --tier-fg: var(--t6-fg); --tier-tint: var(--t6-tint); }
-.t-ss { --tier-bg: var(--t7-bg); --tier-fg: var(--t7-fg); --tier-tint: var(--t7-tint); }
+.t-f  { --tier-bg: var(--t1-bg); --tier-fg: var(--t1-fg); --tier-tint: var(--t1-tint); --tier-ink: var(--t1-ink, var(--t1-fg)); }
+.t-d  { --tier-bg: var(--t2-bg); --tier-fg: var(--t2-fg); --tier-tint: var(--t2-tint); --tier-ink: var(--t2-ink, var(--t2-bg)); }
+.t-c  { --tier-bg: var(--t3-bg); --tier-fg: var(--t3-fg); --tier-tint: var(--t3-tint); --tier-ink: var(--t3-ink, var(--t3-bg)); }
+.t-b  { --tier-bg: var(--t4-bg); --tier-fg: var(--t4-fg); --tier-tint: var(--t4-tint); --tier-ink: var(--t4-ink, var(--t4-bg)); }
+.t-a  { --tier-bg: var(--t5-bg); --tier-fg: var(--t5-fg); --tier-tint: var(--t5-tint); --tier-ink: var(--t5-ink, var(--t5-bg)); }
+.t-s  { --tier-bg: var(--t6-bg); --tier-fg: var(--t6-fg); --tier-tint: var(--t6-tint); --tier-ink: var(--t6-ink, var(--t6-bg)); }
+.t-ss { --tier-bg: var(--t7-bg); --tier-fg: var(--t7-fg); --tier-tint: var(--t7-tint); --tier-ink: var(--t7-ink, var(--t7-bg)); }
 
 /* 依位置分配的處理（#173）：純色（列表獎牌、統計、排名）是預設；淡底＋色字給詳情頁標籤；
    白底＋色框給未選取的篩選 chip。不用光暈（作者 2026-11-28）。 */
@@ -271,8 +351,30 @@ button.card-title {
 
 /* ───── Buttons ────────────────────────────────────────────────────────── */
 .btn { border-radius: var(--radius-sm); font-weight: 500; font-size: 0.9rem; transition: all 0.15s ease; }
-.btn-primary { background-color: var(--accent); border-color: var(--accent); }
-.btn-primary:hover, .btn-primary:focus { background-color: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-primary {
+    --bs-btn-color: var(--accent-fg);
+    --bs-btn-bg: var(--accent);
+    --bs-btn-border-color: var(--accent);
+    --bs-btn-hover-color: var(--accent-fg);
+    --bs-btn-hover-bg: var(--accent-hover);
+    --bs-btn-hover-border-color: var(--accent-hover);
+    --bs-btn-active-color: var(--accent-fg);
+    --bs-btn-active-bg: var(--accent-hover);
+    --bs-btn-active-border-color: var(--accent-hover);
+    --bs-btn-disabled-color: var(--accent-fg);
+    --bs-btn-disabled-bg: var(--accent);
+    --bs-btn-disabled-border-color: var(--accent);
+}
+.btn-outline-primary {
+    --bs-btn-color: var(--accent);
+    --bs-btn-border-color: var(--accent);
+    --bs-btn-hover-color: var(--accent-fg);
+    --bs-btn-hover-bg: var(--accent);
+    --bs-btn-hover-border-color: var(--accent);
+    --bs-btn-active-color: var(--accent-fg);
+    --bs-btn-active-bg: var(--accent-hover);
+    --bs-btn-active-border-color: var(--accent-hover);
+}
 .btn-info { background-color: #475569; border-color: #475569; color: #fff; }
 .btn-info:hover { background-color: #334155; border-color: #334155; color: #fff; }
 .btn-success { background-color: #3a7a5a; border-color: #3a7a5a; }
@@ -280,6 +382,10 @@ button.card-title {
 .btn-outline-secondary { color: var(--text-secondary); border-color: var(--border-strong); }
 .btn-outline-secondary:hover { background-color: var(--bg-soft); color: var(--text-primary); border-color: var(--border-strong); }
 .btn-danger {
+    --bs-btn-color: var(--danger-fg);
+    --bs-btn-hover-color: var(--danger-fg);
+    --bs-btn-active-color: var(--danger-fg);
+    --bs-btn-disabled-color: var(--danger-fg);
     --bs-btn-bg: var(--danger);
     --bs-btn-border-color: var(--danger);
     --bs-btn-hover-bg: var(--danger-strong);
@@ -292,6 +398,8 @@ button.card-title {
 }
 .btn-outline-danger {
     --bs-btn-color: var(--danger);
+    --bs-btn-hover-color: var(--danger-fg);
+    --bs-btn-active-color: var(--danger-fg);
     --bs-btn-border-color: var(--danger);
     --bs-btn-hover-bg: var(--danger);
     --bs-btn-hover-border-color: var(--danger);
@@ -472,7 +580,7 @@ button.card-title {
 .filter-chip.selected {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 .filter-q-wrap {
     flex: 1 1 8rem;
@@ -497,7 +605,7 @@ button.card-title {
     padding: 0 0.3rem;
     border-radius: 999px;
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
     font-size: 0.72rem;
     font-weight: 700;
     line-height: 1;
@@ -745,14 +853,14 @@ button.card-title {
 }
 .flavor-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
 .flavor-row.flavor-row-l2 {
-    background-color: rgba(0, 0, 0, 0.035);
+    background-color: var(--overlay-1);
     border-radius: 0.55rem;
     padding: 0.55rem 0.7rem;
     margin: 0.1rem 0 0.1rem 1.5rem;
     animation: flavor-reveal 0.18s ease-out;
 }
 .flavor-row.flavor-row-l3 {
-    background-color: rgba(0, 0, 0, 0.06);
+    background-color: var(--overlay-2);
     border-radius: 0.5rem;
     padding: 0.5rem 0.65rem;
     margin: 0.1rem 0 0.1rem 1.5rem;
@@ -779,7 +887,7 @@ button.card-title {
     user-select: none;
 }
 .flavor-tag:hover { background-color: var(--bg-muted-hover); transform: translateY(-1px); }
-.flavor-tag.selected { background-color: var(--ft-color); color: #ffffff; }
+.flavor-tag.selected { background-color: var(--ft-color); color: var(--ft-fg, #ffffff); }
 
 /* ───── 品鑑表單裡的店家筆記 ───────────────────────────────────────────── */
 /* Bootstrap 的 .card 設了 display:flex，會蓋掉瀏覽器內建的 [hidden]。 */
@@ -841,7 +949,7 @@ button.card-title {
 .tag-chip.selected {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 /* Multi-select chips: lighter fill + check icon (distinct from single-select solid fill) */
 .tag-chip-check { display: none; margin-left: 0.3rem; font-size: 0.85rem; }
@@ -895,7 +1003,7 @@ button.card-title {
 .scale-seg.selected {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 
 /* ───── Bean type chips (單品 / 配方豆) ─────────────────────────────────── */
@@ -923,7 +1031,7 @@ button.card-title {
 .bean-type-chip.selected {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 .bean-type-chip:focus-visible {
     outline: none;
@@ -958,7 +1066,7 @@ button.card-title {
 .brewing-method-chip.selected {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 .brewing-method-chip:focus-visible {
     outline: none;
@@ -997,7 +1105,7 @@ button.card-title {
 .chip[aria-pressed="true"] {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 .chip:focus-visible {
     outline: none;
@@ -1031,7 +1139,7 @@ button.card-title {
 .process-chip.selected {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 .process-chip:focus-visible {
     outline: none;
@@ -1052,7 +1160,7 @@ button.card-title {
     flex-wrap: wrap;
     gap: 0.35rem;
     align-items: center;
-    background-color: rgba(0, 0, 0, 0.035);
+    background-color: var(--overlay-1);
     border-radius: 0.55rem;
     padding: 0.55rem 0.7rem;
     margin: 0.3rem 0 0.1rem 1.5rem;
@@ -1077,7 +1185,7 @@ button.card-title {
 .item-cat-chip:hover,
 .item-chip:hover { background-color: var(--bg-muted-hover); transform: translateY(-1px); }
 .item-cat-chip.selected,
-.item-chip.selected { background-color: var(--accent); color: #fff; }
+.item-chip.selected { background-color: var(--accent); color: var(--accent-fg); }
 .item-cat-chip:focus-visible,
 .item-chip:focus-visible {
     outline: none;
@@ -1237,7 +1345,7 @@ body.modal-open-custom { overflow: hidden; }
 .modal-backdrop-custom {
     position: fixed;
     inset: 0;
-    background: rgba(17, 20, 24, 0.45);
+    background: var(--backdrop);
     z-index: 1100;
     display: flex;
     align-items: center;
@@ -1434,7 +1542,7 @@ hr { border-color: var(--border); opacity: 0.7; }
     transition: opacity 0.2s ease;
 }
 .toast-msg.show { opacity: 1; }
-.toast-msg.error { background: var(--danger-strong); color: #fff; }
+.toast-msg.error { background: var(--danger-strong); color: var(--danger-fg); }
 
 /* ───── Read-only record detail view ──────────────────────────────────── */
 .detail-back-bar {
@@ -1543,7 +1651,7 @@ hr { border-color: var(--border); opacity: 0.7; }
     padding: 0.2rem 0.65rem;
     border-radius: 999px;
     background: var(--ft-color, var(--accent));
-    color: #fff;
+    color: var(--ft-fg, #ffffff);
     font-size: 0.82rem;
     font-weight: 500;
 }
@@ -1807,6 +1915,10 @@ hr { border-color: var(--border); opacity: 0.7; }
     font-size: 0.875rem;
 }
 
+.theme-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.theme-row .stats-toggle { margin-left: auto; }
+.theme-row .stats-toggle-btn { min-height: 36px; }
+
 /* ───── 個人數據 (stats) ──────────────────────────────────────────────── */
 .stats-header {
     display: flex;
@@ -1997,7 +2109,7 @@ hr { border-color: var(--border); opacity: 0.7; }
 }
 .stats-toggle-btn[aria-pressed="true"] {
     background: var(--accent);
-    color: var(--bg-elevated);
+    color: var(--accent-fg);
     font-weight: 700;
 }
 .stats-rank-row {
@@ -2046,7 +2158,6 @@ hr { border-color: var(--border); opacity: 0.7; }
 }
 .stats-flavor-name,
 .stats-flavor-sub {
-    fill: #fff;
     font-weight: 600;
 }
 .stats-flavor-name { font-size: 11px; }
@@ -2082,7 +2193,7 @@ hr { border-color: var(--border); opacity: 0.7; }
 .cup-tab.active {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 .cup-tab:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-tint); }
 .cup-tab-code { font-weight: 700; font-size: 0.95rem; }
@@ -2122,7 +2233,7 @@ hr { border-color: var(--border); opacity: 0.7; }
     padding: 0.1rem 0.45rem;
     border-radius: var(--radius-sm);
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
     font-weight: 700;
     text-align: center;
 }
@@ -2226,7 +2337,7 @@ hr { border-color: var(--border); opacity: 0.7; }
 .cup-grid-bean-chip.selected {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
 }
 
 /* ③ 揭曉：依分數排名的杯卡；每張的欄寬一致，豆名才會水平切齊 */
@@ -2402,7 +2513,7 @@ hr { border-color: var(--border); opacity: 0.7; }
     box-shadow: 0 0 0 3px var(--bg-page);
 }
 .bp-node-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--brew-pour); }
-.bp-node-bloom { width: 22px; height: 22px; border-radius: 50%; background: var(--brew-pour); color: #fff; font-size: 0.75rem; }
+.bp-node-bloom { width: 22px; height: 22px; border-radius: 50%; background: var(--brew-pour); color: var(--brew-pour-fg); font-size: 0.75rem; }
 .bp-node-wait { width: 20px; height: 20px; border-radius: var(--radius-sm); background: var(--bg-muted); color: var(--text-secondary); font-size: 0.7rem; }
 .bp-node-end { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--text-secondary); background: var(--bg-page); }
 .bp-point-body { min-width: 0; padding: 6px 4px 12px 8px; }
@@ -2467,7 +2578,7 @@ hr { border-color: var(--border); opacity: 0.7; }
     background: var(--bg-card);
     z-index: -1;
 }
-.bp-seg.active { color: #fff; }
+.bp-seg.active { color: var(--accent-fg); }
 .bp-seg.active::before { background: var(--accent); border-color: var(--accent); }
 .bp-slider { display: block; margin-top: 0.75rem; }
 .bp-slider-head { display: flex; justify-content: space-between; align-items: baseline; }

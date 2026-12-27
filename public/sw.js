@@ -4,12 +4,13 @@
 //   • vendor/（Bootstrap、圖示，很少變）: stale-while-revalidate
 //   • /api/* 與 /cdn-cgi/*: pass-through, always go to network
 
-const VERSION = 'v42';
+const VERSION = 'v43';
 const CACHE = `coffee-review-${VERSION}`;
 
 const APP_SHELL = [
     './',
     './index.html',
+    './theme.js',
     './app.js',
     './styles.css',
     './manifest.json',
