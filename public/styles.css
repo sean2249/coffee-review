@@ -2973,3 +2973,37 @@ a.brew-plan-ref .brew-plan-summary-name { color: var(--accent); flex: 1; }
     .score-panel-save { display: block; width: 100%; }
     .record-action-bar #f-save { display: none; }
 }
+
+/* ───── 雷達圖（#24） ──────────────────────────────────────────────────── */
+.radar {
+    --radar-color: var(--tier-ink, var(--accent));
+    display: block;
+    width: 100%;
+    max-width: 300px;
+    margin: 0 auto 0.75rem;
+}
+.radar-ring { fill: none; stroke: var(--border); }
+/* 0 = 普通：高於這圈是加分，低於是扣分 */
+.radar-ring.is-zero { stroke: var(--text-dim); }
+.radar-shape { fill: var(--radar-color); fill-opacity: 0.2; stroke: var(--radar-color); stroke-width: 2; stroke-linejoin: round; }
+.radar-dot { fill: var(--radar-color); }
+.radar-label { fill: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.detail-back-actions { display: inline-flex; align-items: center; gap: 0.6rem; }
+.detail-back-actions .btn { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 36px; }
+
+/* ───── 風味練習（閃卡） ───────────────────────────────────────────────── */
+.flashcard-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
+.flashcard-bar .stats-toggle-btn { min-height: 36px; }
+.flashcard-count { color: var(--text-muted); font-family: var(--font-mono); font-size: 0.85rem; }
+.flashcard { align-items: center; justify-content: center; min-height: 18rem; padding: 1.5rem 1.25rem; text-align: center; }
+.flashcard-topic { padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--bg-muted); color: var(--text-secondary); font-size: 0.78rem; }
+.flashcard-front { margin: 0.75rem 0 0.25rem; font-size: 1.8rem; font-weight: 800; }
+.flashcard-hint { margin: 0; color: var(--text-muted); font-size: 0.88rem; }
+.flashcard-question { margin: 1rem 0 0; color: var(--text-secondary); }
+.flashcard-back { width: 100%; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.flashcard-answer { margin: 0; font-size: 1.1rem; }
+.flashcard-practice { display: flex; justify-content: center; gap: 0.4rem; margin: 0.75rem 0 0; color: var(--text-secondary); font-size: 0.9rem; }
+.flashcard-link { display: inline-block; margin-top: 0.75rem; color: var(--accent); }
+.flashcard-flip { width: 100%; min-height: 48px; }
+.flashcard-grades { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.flashcard-grades .btn { min-height: 48px; }
