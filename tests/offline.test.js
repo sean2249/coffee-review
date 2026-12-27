@@ -127,6 +127,26 @@ describe('網路回來', () => {
         await new Promise(r => setTimeout(r, 0));
         expect(win.currentUserId()).toBe('u2');
     });
+    it('離線開機後連上：不管同時成功幾個請求，只確認一次、只重畫一次', async () => {
+        win.fetch = offline;
+        await win.initAuth();
+        win.location.hash = '#/stats';
+        const count = renders();
+        let asked = 0;
+        win.fetch = async path => { if (path === '/api/me') { asked += 1; return json({ user_id: 'u1', email: 'x' }); } return json([]); };
+        await Promise.all(['/api/shops', '/api/records?type=all', '/api/brew-plans'].map(p => win.apiFetch(p)));
+        await new Promise(r => setTimeout(r, 0));
+        expect([asked, count()]).toEqual([1, 1]);
+    });
+    it('身分一直確認不到：不重畫', async () => {
+        win.fetch = offline;
+        await win.initAuth();
+        win.location.hash = '#/stats';
+        const count = renders();
+        win.fetch = async path => { if (path === '/api/me') throw new TypeError('flaky'); return json([]); };
+        for (let i = 0; i < 4; i++) { await win.apiFetch('/api/shops'); await new Promise(r => setTimeout(r, 0)); }
+        expect(count()).toBe(0);
+    });
     it('身分是從副本來的，連上後換成伺服器認得的人', async () => {
         win.fetch = offline;
         await win.initAuth();
