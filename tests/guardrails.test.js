@@ -21,10 +21,10 @@ describe('使用者之間的隔離', () => {
     // union 的其中一段、join 進來的表、巢狀樣板都不能漏。
     const unscoped = source => {
         const text = source.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '').replaceAll(ALLOWED, '');
-        const missing = [...text.matchAll(new RegExp(`\\b(?:from|join|update)\\s+(?:${OWNED})`, 'g'))]
+        const missing = [...text.matchAll(new RegExp(`\\b(?:from|join|update)\\s+(?:${OWNED})`, 'gi'))]
             .filter(m => {
-                const rest = text.slice(m.index + m[0].length).split(/\b(?:from|join|union|update)\s|;\n/)[0];
-                return !/user_id = \?/.test(rest);
+                const rest = text.slice(m.index + m[0].length).split(/\b(?:from|join|union|update)\s|;\n/i)[0];
+                return !/user_id = \?/i.test(rest);
             })
             .map(m => text.slice(m.index, m.index + 80).replace(/\s+/g, ' '));
         // upsert 撞到同一個 id 時會改到那一列：也要確認是自己的
@@ -60,9 +60,8 @@ describe('資料庫', () => {
 });
 
 describe('對外的入口', () => {
-    it('workers.dev 關著，沒有不用登入的 API', () => {
+    it('workers.dev 關著；路由都在 /api/ 底下（都要登入：見 test/worker/auth-all-routes.test.ts）', () => {
         expect(read('wrangler.jsonc')).toMatch(/"workers_dev": false/);
-        expect(read('src/worker/index.ts')).toMatch(/app\.use\('\/api\/\*', [^)]*requireAccess, withUser\)/);
         for (const file of worker) {
             for (const [, route] of read(file).matchAll(/\b(?:app|routes)\.(?:get|post|put|patch|delete)\('([^']+)'/g)) expect(route, file).toMatch(/^\/api\//);
         }
@@ -71,7 +70,7 @@ describe('對外的入口', () => {
 
 describe('日期', () => {
     it('不把 UTC 時間戳直接切成日期（台灣早上 8 點前會變前一天）', () => {
-        expect(read('public/app.js').match(/(?:created_at|updated_at|toISOString\(\)|recordDateIso\([^)]*\))[^\n;]*\.slice\(0, (?:7|10)\)/g)).toBeNull();
+        expect(read('public/app.js').match(/(?:created_at|updated_at|toISOString\(\)|recordDateIso\([^)]*\))[^\n;]*(?:\.slice\(0, (?:7|10)\)|\.split\('T'\))/g)).toBeNull();
     });
 });
 

@@ -17,6 +17,9 @@ new RuleTester({ languageOptions: { ecmaVersion: 'latest', sourceType: 'script' 
         'async function f() { const s = ++reqSeq; await save(); if (s !== reqSeq) return; root.innerHTML = ""; }',
         'async function f() { await save(); btn.addEventListener("click", () => navigate("/x")); }',
         'function f() { navigate("/x"); }',
+        'async function f() { await save(); isCurrent() && navigate("/x"); }',
+        'async function f() { await save(); if (!form || state.currentForm !== form) return; navigate("/x"); }',
+        'load().then(x => { if (isCurrent()) root.innerHTML = x; })',
     ],
     invalid: [
         bad('async function f() { await save(); navigate("/x"); }'),
@@ -26,5 +29,14 @@ new RuleTester({ languageOptions: { ecmaVersion: 'latest', sourceType: 'script' 
         // 確認之後又等了一次，要再確認
         bad('async function f() { await a(); if (!isCurrent()) return; await b(); navigate("/x"); }'),
         bad('async function f() { if (x) await a(); renderRoute(); }'),
+        // 看起來有確認，其實沒有
+        bad('async function f() { await a(); if (btn.classList.contains("on")) return; navigate("/x"); }'),
+        bad('async function f() { await a(); if (!isCurrent() && x) return; navigate("/x"); }'),
+        bad('async function f() { await a(); if (!isCurrent()) navigate("/x"); }'),
+        bad('async function f() { if (!isCurrent()) return; else await a(); navigate("/x"); }'),
+        bad('async function f() { for await (const x of xs) use(x); navigate("/x"); }'),
+        bad('async function f() { for (const x of xs) { navigate(x); await a(); } }'),
+        bad('async function f() { await a(); viewNotFound(root); }'),
+        bad('save().then(() => navigate("/x"))'),
     ],
 });
