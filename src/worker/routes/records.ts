@@ -29,6 +29,7 @@ routes.get('/api/records', async (c) => {
         throw badRequest(`unknown record type: ${type}`);
     }
     const withSearch = c.req.query('withSearch') === '1';
+    const withBrew = c.req.query('withBrew') === '1';
     const withEvaluations = withSearch || c.req.query('withEvaluations') === '1';
     const userId = c.get('userId');
     // 店家頁只要這家店的：場次只帶連到這家店的杯，沒有的場次整場略過。
@@ -37,7 +38,10 @@ routes.get('/api/records', async (c) => {
 
     const flavour = withEvaluations ? ', evaluations, observation' : '';
     const base = `id, shop_id, bean_type, coe_total, coe_tier_id, created_at${flavour}`;
-    const cuppingSearch = withSearch ? ', title, process, blend_composition, roast, notes, defects' : '';
+    const cuppingExtra = extraCols(
+        withSearch && ['title', 'process', 'blend_composition', 'roast', 'notes', 'defects'],
+        withBrew && ['process', 'roast', 'method', 'grind', 'water_temp', 'ratio', 'extraction_time'],
+    );
     const tastingSearch = withSearch ? ', title, notes, defects' : '';
     const tasks: Promise<Row[]>[] = [];
 
@@ -45,7 +49,7 @@ routes.get('/api/records', async (c) => {
         tasks.push(
             db
                 .prepare(
-                    `select ${base}, bean_name, origin${cuppingSearch} from cupping_records
+                    `select ${base}, bean_name, origin${cuppingExtra} from cupping_records
                      where user_id = ?1 and (?2 is null or shop_id = ?2) order by created_at desc`,
                 )
                 .bind(userId, shopId)
@@ -66,7 +70,7 @@ routes.get('/api/records', async (c) => {
         );
     }
     if (type === 'all' || type === 'session') {
-        tasks.push(listSessionsWithCups(db, userId, flavour, withSearch, shopId));
+        tasks.push(listSessionsWithCups(db, userId, flavour, { withSearch, withBrew, shopId }));
     }
 
     const merged = (await Promise.all(tasks)).flat();
@@ -85,15 +89,23 @@ routes.get('/api/records/:type/:id', async (c) => {
     return c.json(rowToDto(table, row));
 });
 
+// 欄位名都是這個檔案裡的常數；兩組旗標一起開時不重複列。
+function extraCols(...groups: (string[] | false)[]): string {
+    const cols = new Set(groups.flatMap((g) => g || []));
+    return [...cols].map((c) => `, ${c}`).join('');
+}
+
 // 杯測場次沒有自己的店家 / 分數：卡片、篩選、店家頁都靠內嵌的杯摘要。
 async function listSessionsWithCups(
     db: D1Database,
     userId: string,
     flavour: string,
-    withSearch: boolean,
-    shopId: string | null,
+    { withSearch, withBrew, shopId }: { withSearch: boolean; withBrew: boolean; shopId: string | null },
 ): Promise<Row[]> {
-    const cupSearch = withSearch ? ', origin, process, blend_composition, roast, notes, defects' : '';
+    const cupExtra = extraCols(
+        withSearch && ['origin', 'process', 'blend_composition', 'roast', 'notes', 'defects'],
+        withBrew && ['origin', 'process', 'roast'],
+    );
     // 杯的查詢不依賴場次的結果（只用 user_id），一次 batch 送出，省一次 Worker → D1 往返。
     const [sessions, cups] = await db.batch<Row>([
         db
@@ -104,7 +116,7 @@ async function listSessionsWithCups(
             .bind(userId),
         db
             .prepare(
-                `select session_id, id, code, position, shop_id, bean_name, bean_type, coe_total, coe_tier_id${flavour}${cupSearch}
+                `select session_id, id, code, position, shop_id, bean_name, bean_type, coe_total, coe_tier_id${flavour}${cupExtra}
                  from cupping_session_cups
                  where user_id = ?1 and (?2 is null or shop_id = ?2) order by position`,
             )

@@ -311,7 +311,7 @@ describe('#/stats charts card', () => {
         click('[data-stats-tab="dist"]');
         click('[data-stats-tab="rank"]');
         expect(doc.querySelector('[data-stats-mode="count"]').getAttribute('aria-pressed')).toBe('true');
-        expect(paths).toEqual(['/api/records?type=all&withEvaluations=1', '/api/shops']);
+        expect(paths).toEqual(['/api/records?type=all&withEvaluations=1&withBrew=1', '/api/shops']);
     });
 
     it('links tabs to the panel and moves between tabs with the arrow keys', async () => {
@@ -384,7 +384,7 @@ describe('#/stats charts card', () => {
         await open([tasting({ id: 't1', coe_total: 85 })]);
         click('[data-stats-tab="rank"]');
         expect(panel()).toContain('還沒有記錄過店家');
-        expect(doc.querySelector('.stats-toggle')).toBe(null);
+        expect(doc.querySelector('#stats-charts .stats-toggle')).toBe(null);
     });
 
     it('still ranks shops when the shops list fails to load', async () => {
@@ -416,7 +416,7 @@ describe('#/stats charts card', () => {
             expect(panel()).toContain('風味＋香氣的勾選次數；杯測場次以每一杯計');
             expect(svg().getAttribute('viewBox')).toBe('0 0 320 200');
             expect(svg().querySelectorAll('rect')).toHaveLength(8);
-            expect(paths).toEqual(['/api/records?type=all&withEvaluations=1', '/api/shops']);
+            expect(paths).toEqual(['/api/records?type=all&withEvaluations=1&withBrew=1', '/api/shops']);
         });
 
         it('labels blocks by size and gives every block a title and the svg an aria-label', async () => {
