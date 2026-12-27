@@ -496,13 +496,19 @@ function warmBoot() {
     }
 }
 
-async function apiFetch(path, { method = 'GET', body, keepalive = false } = {}) {
+// fresh：一定要伺服器的現況（編輯用），離線時不拿副本頂替。
+async function apiFetch(path, { method = 'GET', body, keepalive = false, fresh = false } = {}) {
     if (method === 'GET' && bootRequests.has(path)) {
         const early = bootRequests.get(path);
         bootRequests.delete(path);
-        return early;
+        // 提早送的那次失敗就照正常流程再來一次（離線時，那次還不知道是誰，不能用副本）。
+        return early.catch(() => apiFetch(path, { fresh }));
     }
     const hasBody = body !== undefined;
+    if (method !== 'GET') { // 送出前就標：回應遺失時可能其實寫進去了
+        offlineWrites += 1;
+        setOfflineStale(true);
+    }
     let res;
     try {
         res = await fetch(path, {
@@ -520,16 +526,16 @@ async function apiFetch(path, { method = 'GET', body, keepalive = false } = {}) 
             redirect: 'manual',
         });
     } catch (e) {
-        return answerOffline(path, method, e);
+        return answerOffline(path, { method, fresh }, e);
     }
-    showOfflineBar(null);
-    if (method !== 'GET' && res.ok) {
-        offlineStale = true;
-        scheduleOfflineRefresh();
-    }
+    if (path === '/api/me') identityFromCopy = false;
+    if (!identityFromCopy) showOfflineBar(null);
+    if (method !== 'GET') scheduleOfflineRefresh();
+    if (identityFromCopy && path !== '/api/me') onBackOnline();
     // 需要重新登入：重新載入整頁，讓瀏覽器走完 Access 的流程 —— 這取代了原本的
     // token refresh。403 是 Access 的「你不在 allow-list」頁，同樣只能重走一次。
     if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
+        await clearOfflineCopy(); // 登入過期：重新登入後會再存一份
         if (shouldReloadForAuth()) window.location.reload();
         throw new Error('session_expired');
     }
@@ -550,15 +556,40 @@ const enc = encodeURIComponent;
 
 // ─── 離線副本（#148） ────────────────────────────────────────────────────────
 // 有網路時存一份自己的全部資料（GET /api/export）在這台裝置；斷線時唯讀頁面從這份回答。
-// 只能看不能改。登出或換人就刪掉。
+// 會編輯的畫面不准用（apiFetch 的 fresh）：拿舊副本去改，連上後存檔會蓋掉伺服器上較新的內容。
+// 登出、換人、登入過期都會刪掉；超過 OFFLINE_KEEP_MS 沒更新就不再使用。
 const OFFLINE_CACHE = 'coffee-offline';
 const OFFLINE_KEY = '/offline-copy';
-const OFFLINE_MAX_AGE_MS = 60 * 60 * 1000;
+const OFFLINE_REFRESH_MS = 60 * 60 * 1000;
+const OFFLINE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+// 有寫入還沒反映到副本。放 localStorage：存檔後馬上關掉 app，下次開也知道要更新。
+const OFFLINE_STALE_KEY = 'coffee-review:offline-stale';
+
+let offlineWrites = 0;          // 寫入次數；更新途中又有寫入，就還是舊的
+let offlineTimer = null;
+let offlineSaving = null;
+let identityFromCopy = false;   // 目前的身分是從副本來的，還沒向伺服器確認
+
+function setOfflineStale(stale) {
+    try {
+        if (stale) localStorage.setItem(OFFLINE_STALE_KEY, '1');
+        else localStorage.removeItem(OFFLINE_STALE_KEY);
+    } catch { /* 存不了：最慢一小時後照樣更新 */ }
+}
+
+function isOfflineStale() {
+    try {
+        return localStorage.getItem(OFFLINE_STALE_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
 
 async function readOfflineCopy() {
     try {
         const res = await caches.match(OFFLINE_KEY, { cacheName: OFFLINE_CACHE });
-        return res ? await res.json() : null;
+        const copy = res ? await res.json() : null;
+        return copy && Date.now() - copy.savedAt < OFFLINE_KEEP_MS ? copy : null;
     } catch {
         return null; // 沒有 Cache API 或被封鎖：就是沒有離線副本
     }
@@ -570,12 +601,7 @@ async function clearOfflineCopy() {
     } catch { /* 沒有 Cache API 就沒有東西要刪 */ }
 }
 
-// 開頁時舊了才更新；存過、改過或刪過東西之後（offlineStale）一定更新。
-let offlineStale = false;
-let offlineSaving = null;
-
 // 連續存檔（例如杯測暫存）只在停下來之後更新一次。
-let offlineTimer = null;
 function scheduleOfflineRefresh(ms = 5000) {
     clearTimeout(offlineTimer);
     offlineTimer = setTimeout(refreshOfflineCopy, ms);
@@ -588,21 +614,33 @@ function refreshOfflineCopy() {
 
 async function saveOfflineCopy() {
     const user = state.user;
-    if (!user || !('caches' in window)) return;
+    if (!user || identityFromCopy || !('caches' in window)) return;
     const old = await readOfflineCopy();
     if (old && old.user.id !== user.id) await clearOfflineCopy();
-    else if (old && !offlineStale && Date.now() - old.savedAt < OFFLINE_MAX_AGE_MS) return;
-    offlineStale = false;
+    else if (old && !isOfflineStale() && Date.now() - old.savedAt < OFFLINE_REFRESH_MS) return;
+    const writes = offlineWrites;
     try {
-        const data = await apiFetch('/api/export');
-        if (currentUserId() !== user.id) return;
+        const data = await apiFetch('/api/export', { fresh: true });
+        // 這個分頁以為的人和伺服器認得的人不同（別的分頁換人登入了）：不能存成他的。
+        if (data.user_id !== user.id || currentUserId() !== user.id) return;
         const body = JSON.stringify({ user, savedAt: Date.now(), data });
         await (await caches.open(OFFLINE_CACHE)).put(OFFLINE_KEY, new Response(body, { headers: { 'content-type': 'application/json' } }));
+        // 存的時候剛好登出：這個分頁或別的分頁刪過了，不能又留一份。
+        if (currentUserId() !== user.id) await clearOfflineCopy();
+        else if (writes === offlineWrites) setOfflineStale(false);
     } catch (e) {
-        offlineStale = true;
         console.warn('離線副本沒有更新：', e);
     }
 }
+
+// 別的分頁登出時，這個分頁也停手（它手上可能正有一份要寫回去）。
+const signOutChannel = 'BroadcastChannel' in window ? new BroadcastChannel('coffee-review:sign-out') : null;
+signOutChannel?.addEventListener('message', async () => {
+    clearTimeout(offlineTimer);
+    state.user = null;
+    await offlineSaving;
+    await clearOfflineCopy();
+});
 
 // 用副本回答一個 GET，形狀和 Worker 一樣；答不出來回 undefined。
 function offlineAnswer(copy, path) {
@@ -616,7 +654,9 @@ function offlineAnswer(copy, path) {
     if (kind === 'shops' && b === 'note') return data.shop_notes.find(n => n.shop_id === a) || null;
     if (kind === 'shops' && b === 'beans') return data.cupping_records.filter(r => r.shop_id === a);
     if (kind === 'shops' && !b) return byId(data.shops, a);
-    if (kind === 'brew-plans') return a ? byId(data.brew_plans, a) : data.brew_plans;
+    if (kind === 'brew-plans') {
+        return a ? byId(data.brew_plans, a) : [...data.brew_plans].sort((x, y) => String(y.updated_at || '').localeCompare(String(x.updated_at || '')));
+    }
     if (kind === 'sessions' && a) {
         const s = byId(data.cupping_sessions, a);
         return s && withCups(s);
@@ -652,14 +692,29 @@ function showOfflineBar(savedAt) {
     bar.textContent = `目前離線，只能查看。資料是 ${fmtDate(at.toISOString())} ${formatClockTime(at)} 存的。`;
 }
 
-// 連不上時：GET 用副本回答；寫入說清楚原因，畫面上的內容還在，連上再存一次即可。
-async function answerOffline(path, method, error) {
-    if (method !== 'GET') throw Object.assign(error, { userMessage: '目前離線，連上網路後再試一次' });
+// 連不上時：唯讀頁面的 GET 用副本回答；其他的說清楚原因，畫面上的內容還在，連上再試即可。
+async function answerOffline(path, { method, fresh }, error) {
+    if (method !== 'GET' || fresh) throw Object.assign(error, { userMessage: '目前離線，連上網路後再試一次' });
     const copy = await readOfflineCopy();
-    const answer = copy && (!state.user || state.user.id === copy.user.id) ? offlineAnswer(copy, path) : undefined;
+    // 身分還沒確定時只回答「我是誰」；其他請求要等身分確定而且是同一個人。
+    const allowed = copy && (path === '/api/me' ? !state.user : state.user?.id === copy.user.id);
+    const answer = allowed ? offlineAnswer(copy, path) : undefined;
     if (answer === undefined) throw error;
+    if (path === '/api/me') identityFromCopy = true;
     showOfflineBar(copy.savedAt);
     return answer;
+}
+
+// 網路回來：先確認身分，再重畫目前這頁。只有「正在顯示副本」的唯讀頁面才重畫，
+// 表單、計劃編輯、計時中的畫面都不動。
+async function onBackOnline() {
+    if (!document.getElementById('offline-bar')) return;
+    showOfflineBar(null);
+    await initAuth();
+    const { parts } = parseHash();
+    const busy = state.currentForm || ['new', 'plans'].includes(parts[0]) || parts[2] === 'edit';
+    if (!busy) renderRoute();
+    scheduleOfflineRefresh();
 }
 
 // ─── Google Places（經 Worker 代理） ─────────────────────────────────────────
@@ -739,8 +794,8 @@ const api = {
     },
 
     // 杯測場次：場次 + 內嵌的杯（Worker 已依 position 排好）。
-    getSession(id) {
-        return apiFetch(`/api/sessions/${enc(id)}`);
+    getSession(id, { fresh } = {}) {
+        return apiFetch(`/api/sessions/${enc(id)}`, { fresh });
     },
 
     // 新增與編輯共用。場次與杯的 id 都由前端產生，整個請求是可重送的：任何一步
@@ -755,8 +810,8 @@ const api = {
     },
 
     // 店家筆記：每人每店最多一筆，擁有者由 Worker 決定。
-    getShopNote(shopId) {
-        return apiFetch(`/api/shops/${enc(shopId)}/note`);
+    getShopNote(shopId, { fresh } = {}) {
+        return apiFetch(`/api/shops/${enc(shopId)}/note`, { fresh });
     },
 
     upsertShopNote(shopId, payload) {
@@ -768,8 +823,8 @@ const api = {
         return apiFetch('/api/brew-plans');
     },
 
-    getBrewPlan(id) {
-        return apiFetch(`/api/brew-plans/${enc(id)}`);
+    getBrewPlan(id, { fresh } = {}) {
+        return apiFetch(`/api/brew-plans/${enc(id)}`, { fresh });
     },
 
     createBrewPlan(payload) {
@@ -812,12 +867,16 @@ function retrySignIn() {
     window.location.reload();
 }
 
+// 先刪再等：等的時候頁面被關掉也已經刪過；還在路上的更新結束後再刪一次。
 async function signOutUser() {
     clearTimeout(offlineTimer);
-    state.user = null; // 還在路上的副本更新看到換人就不寫
-    // 等它結束再刪，否則可能刪完又被寫回來；網路太慢最多等 2 秒。
-    await Promise.race([offlineSaving, new Promise(resolve => setTimeout(resolve, 2000))]);
+    state.user = null;
+    signOutChannel?.postMessage('bye');
     await clearOfflineCopy();
+    if (offlineSaving) {
+        await Promise.race([offlineSaving, new Promise(resolve => setTimeout(resolve, 2000))]);
+        await clearOfflineCopy();
+    }
     window.location.assign('/cdn-cgi/access/logout');
 }
 
@@ -1741,7 +1800,7 @@ async function viewBrewPlanForm(root, { planId = null, fromId = null } = {}) {
     const isCurrent = captureRoute();
     let plan = null;
     try {
-        if (planId) plan = await api.getBrewPlan(planId);
+        if (planId) plan = await api.getBrewPlan(planId, { fresh: true });
         else if (fromId) plan = await findBrewPlan(fromId);
     } catch (e) {
         if (isCurrent()) brewLoadError(root, e);
@@ -4937,7 +4996,7 @@ function currentPosition() {
         }
         navigator.geolocation.getCurrentPosition(
             p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
-            e => reject(Object.assign(new Error(e.message), {
+            e => reject(Object.assign(new Error('geolocation failed', { cause: e }), {
                 userMessage: e.code === 1 ? '沒有取得定位權限，可以在瀏覽器設定裡開啟' : '抓不到目前位置，請再試一次',
             })),
             { timeout: 10_000, maximumAge: 60_000 },
@@ -4996,6 +5055,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
     let googlePlaces = [];      // 目前顯示的候選，索引對應 data-idx
     let creating = false;       // 新增中就擋掉其他列，避免建出兩家店
     let here = null;            // 按了「找附近的店」才有
+    let nearbyPlaces = null;    // 附近搜尋的結果；清空搜尋字時回到這份
 
     const onKey = e => { if (e.key === 'Escape') close(); };
     function close() {
@@ -5042,7 +5102,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }
         listEl.innerHTML = html;
         // 注意傳原始字串而不是 lower-case 過的 query：Places 要收使用者打的原文。
-        if (here && !q) return; // 附近的結果由 findNearby 顯示，清空搜尋字時留著
+        if (here && !q) { showNearby(); return; }
         scheduleGoogle(q, matches.length);
     };
 
@@ -5082,12 +5142,17 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         lastGoogleQuery = query;
         showGoogleNote('<i class="bi bi-hourglass-split"></i> Google 搜尋中…');
         try {
-            const places = await placesSearchText(query, here);
+            // 位置只用在「找附近的店」；自己打字搜尋時不送。
+            const places = await placesSearchText(query, nearby ? here : null);
             // 使用者已改字或關掉 modal → 這是過期回應，不能蓋掉現在的畫面。
             if (seq !== googleSeq || !document.body.contains(backdrop)) return;
-            const known = new Set(state.shops.map(s => s.google_place_id));
-            googlePlaces = nearby ? (places || []).filter(p => !known.has(p.id)) : places || [];
-            renderGoogleResults(nearby);
+            if (nearby) {
+                nearbyPlaces = places || [];
+                showNearby();
+                return;
+            }
+            googlePlaces = places || [];
+            renderGoogleResults();
         } catch (err) {
             if (seq !== googleSeq || !document.body.contains(backdrop)) return;
             lastGoogleQuery = '';   // 失敗不算查過，讓使用者能再試一次
@@ -5163,12 +5228,23 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }
     }
 
+    function showNearby() {
+        hideGoogle();
+        if (!nearbyPlaces) return;
+        const known = new Set(state.shops.map(s => s.google_place_id));
+        googlePlaces = nearbyPlaces.filter(p => !known.has(p.id));
+        googleTitleEl.textContent = '附近、還沒在清單裡的店';
+        renderGoogleResults(true);
+    }
+
     async function findNearby() {
         nearBtn.disabled = true;
+        clearTimeout(googleTimer);
         try {
-            const found = await currentPosition();
+            const [found] = await Promise.all([currentPosition(), state.shopsLoaded ? null : refreshShopsCache()]);
             if (!document.body.contains(backdrop)) return;
             here = found;
+            nearbyPlaces = null;
             searchEl.value = '';
             renderList('');
             listEl.scrollTop = 0;
@@ -6040,7 +6116,7 @@ async function refreshFormShopNote(shopId) {
     }
     let note = null;
     try {
-        note = await api.getShopNote(shopId);
+        note = await api.getShopNote(shopId, { fresh: true });
     } catch (e) {
         console.warn('getShopNote failed:', e);
         card.hidden = true;
@@ -7108,7 +7184,7 @@ function closingAfterFailure(e) {
 
 // 'unsure' 時：場次還在 ② 才繼續暫存；已到 ③ 或已刪除 → 之後都不暫存。讀不到就維持 'unsure'。
 async function sessionStillScoring(form) {
-    const s = await api.getSession(form.id);
+    const s = await api.getSession(form.id, { fresh: true });
     if (form.closing === 'unsure') form.closing = s?.stage === 'scoring' ? false : true;
     return form.closing === false;
 }
@@ -7187,7 +7263,7 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
     let session;
     if (sessionId) {
         try {
-            session = await api.getSession(sessionId);
+            session = await api.getSession(sessionId, { fresh: true });
         } catch (e) {
             if (!isCurrent() || state.currentForm !== form) return;
             console.error(e);
@@ -7784,6 +7860,8 @@ function applyShopNoteToEditor(note) {
 // 掛載唯讀卡並接上「編輯」；編輯完存檔後重新掛回唯讀卡，不整頁重繪。
 function mountShopNoteCard(host, shopId, note) {
     host.innerHTML = renderShopNoteCard(note);
+    // 離線時看到的可能是舊的筆記，不給改；連回來會重畫。
+    document.getElementById('shop-note-edit').hidden = !!document.getElementById('offline-bar');
     document.getElementById('shop-note-edit').addEventListener('click', () => {
         host.innerHTML = renderShopNoteEditor();
         initTagSections(document.getElementById('shop-note-sections'));
@@ -7958,9 +8036,5 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderRoute();
     bootRequests.clear(); // 第一頁沒用到的就丟掉，免得之後拿到舊資料
     scheduleOfflineRefresh(3000);
-    // 連回來就重畫唯讀頁面；表單不動，免得洗掉打到一半的內容。
-    window.addEventListener('online', () => {
-        showOfflineBar(null);
-        if (!state.currentForm) renderRoute();
-    });
+    window.addEventListener('online', onBackOnline);
 });

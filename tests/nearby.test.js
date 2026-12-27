@@ -51,6 +51,23 @@ describe('找附近的店', () => {
         expect(sent).toEqual([{ query: '咖啡店', near: { lat: 25.048, lng: 121.517 } }]);
     });
 
+    it('打字搜尋不送位置；清空搜尋字就回到附近的結果', async () => {
+        geo(ok => ok({ coords: { latitude: HERE.lat, longitude: HERE.lng } }));
+        await press();
+        const box = doc.querySelector('.shop-picker-search');
+        const type = v => { box.value = v; box.dispatchEvent(new win.Event('input')); };
+        type('zzz');
+        await new Promise(r => setTimeout(r, 450));
+        expect(sent.at(-1)).toEqual({ query: 'zzz' });
+        expect(doc.querySelector('.shop-picker-google-title').textContent).toBe('Google 地圖結果');
+        type('');
+        expect(doc.querySelector('.shop-picker-google-title').textContent).toContain('還沒在清單裡');
+        type('yyy');
+        type('');
+        await new Promise(r => setTimeout(r, 450));
+        expect(sent).toHaveLength(2); // 清掉的字不會再送出去查
+    });
+
     it('拒絕定位：說明原因，清單照舊可用，按鈕可再按', async () => {
         geo((_, fail) => fail({ code: 1, message: 'denied' }));
         await press();

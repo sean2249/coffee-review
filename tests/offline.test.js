@@ -12,8 +12,11 @@ const DATA = {
     ],
     shop_notes: [{ id: 'n', shop_id: 'a' }], brew_plans: [{ id: 'p' }],
 };
-const COPY = { user: { id: 'u1', email: 'a@example.test' }, savedAt: Date.UTC(2026, 0, 6, 4), data: DATA };
+const SAVED = Date.now() - 60_000;
+const COPY = { user: { id: 'u1', email: 'a@example.test' }, savedAt: SAVED, data: DATA };
 const offline = async () => { throw new TypeError('Failed to fetch'); };
+const json = body => ({ ok: true, status: 200, type: 'basic', json: async () => body });
+const signIn = id => win.setSessionUser({ id, email: `${id}@example.test` });
 
 beforeEach(async () => {
     ({ window: win, document: doc } = await loadApp());
@@ -49,48 +52,110 @@ describe('用副本回答', () => {
 });
 
 describe('斷線時', () => {
-    it('讀取用副本、標明離線與時間；連回來提示就消失', async () => {
+    it('還不知道是誰：只回答身分；知道之後才拿得到資料', async () => {
         win.fetch = offline;
+        await expect(win.apiFetch('/api/shops')).rejects.toThrow('Failed to fetch');
         expect(await win.apiFetch('/api/me')).toEqual({ user_id: 'u1', email: 'a@example.test', placesEnabled: false });
-        expect(doc.getElementById('offline-bar').textContent).toMatch(/目前離線.*2026\/01\/06/);
-        win.fetch = async () => ({ ok: true, status: 200, type: 'basic', json: async () => [] });
-        await win.apiFetch('/api/shops');
-        expect(doc.getElementById('offline-bar')).toBeNull();
+        signIn('u1');
+        expect(await win.apiFetch('/api/shops')).toEqual(DATA.shops);
+        expect(doc.getElementById('offline-bar').textContent).toContain('目前離線');
     });
-    it('寫入失敗並說清楚原因', async () => {
+    it('寫入失敗並說清楚原因；編輯用的讀取不拿副本頂替', async () => {
+        signIn('u1');
         win.fetch = offline;
         await expect(win.apiFetch('/api/records/cupping', { method: 'POST', body: {} }))
             .rejects.toMatchObject({ userMessage: expect.stringContaining('離線') });
+        const api = win.eval('api');
+        for (const read of [() => api.getSession('s1', { fresh: true }), () => api.getShopNote('a', { fresh: true }), () => api.getBrewPlan('p', { fresh: true })]) {
+            await expect(read()).rejects.toThrow('Failed to fetch');
+        }
+        expect((await api.getSession('s1')).id).toBe('s1');
     });
-    it('副本是別人的就不用', async () => {
-        win.setSessionUser({ id: 'someone-else' });
+    it('副本是別人的、或超過 7 天沒更新，就不用', async () => {
         win.fetch = offline;
+        signIn('someone-else');
         await expect(win.apiFetch('/api/shops')).rejects.toThrow('Failed to fetch');
+        signIn('u1');
+        store.set('/offline-copy', JSON.stringify({ ...COPY, savedAt: Date.now() - 8 * 86_400_000 }));
+        await expect(win.apiFetch('/api/shops')).rejects.toThrow('Failed to fetch');
+    });
+    it('完成評分沒拿到回應時，不會用副本判斷場次還在評分', async () => {
+        signIn('u1');
+        win.fetch = offline;
+        const form = { id: 's1', closing: 'unsure' };
+        await expect(win.sessionStillScoring(form)).rejects.toThrow('Failed to fetch');
+        expect(form.closing).toBe('unsure');
+    });
+});
+
+describe('網路回來', () => {
+    const renders = () => { let n = 0; win.renderRoute = () => { n += 1; }; return () => n; };
+    const goOffline = async () => { win.fetch = offline; await win.apiFetch('/api/shops'); win.fetch = async () => json({ user_id: 'u1', email: 'x' }); };
+
+    it.each([['#/stats', 1], ['#/plans/p/brew', 0], ['#/plans/new', 0], ['#/session/s1/edit', 0], ['#/new/cupping', 0]])('%s 重畫 %i 次', async (hash, times) => {
+        signIn('u1');
+        await goOffline();
+        win.location.hash = hash;
+        const count = renders();
+        await win.onBackOnline();
+        expect(count()).toBe(times);
         expect(doc.getElementById('offline-bar')).toBeNull();
+    });
+    it('原本就在線上看的頁面不重畫', async () => {
+        signIn('u1');
+        const count = renders();
+        await win.onBackOnline();
+        expect(count()).toBe(0);
+    });
+    it('身分是從副本來的，連上後換成伺服器認得的人', async () => {
+        win.fetch = offline;
+        await win.initAuth();
+        expect(win.currentUserId()).toBe('u1');
+        win.fetch = async path => json(path === '/api/me' ? { user_id: 'u2', email: 'b' } : []);
+        await win.apiFetch('/api/shops');
+        await new Promise(r => setTimeout(r, 0));
+        expect(win.currentUserId()).toBe('u2');
     });
 });
 
 describe('存副本', () => {
-    const exportWith = rows => { win.fetch = async () => ({ ok: true, status: 200, type: 'basic', json: async () => ({ ...DATA, shops: rows }) }); };
-    it('換人：舊的刪掉，換成自己的', async () => {
-        win.setSessionUser({ id: 'u2', email: 'b@example.test' });
-        exportWith([]);
+    const saved = () => (store.has('/offline-copy') ? JSON.parse(store.get('/offline-copy')) : null);
+    const serve = owner => { win.fetch = async () => json({ ...DATA, user_id: owner }); };
+    it('換人：舊的先刪掉（就算下載失敗也不留著），再存自己的', async () => {
+        signIn('u2');
+        win.console.warn = () => {};
+        win.fetch = offline;
         await win.refreshOfflineCopy();
-        expect(JSON.parse(store.get('/offline-copy')).user.id).toBe('u2');
+        expect(saved()).toBeNull();
+        serve('u2');
+        await win.refreshOfflineCopy();
+        expect(saved().user.id).toBe('u2');
     });
-    it('下載途中登出：不寫回去', async () => {
-        win.setSessionUser({ id: 'u1' });
-        win.eval('offlineStale = true');
+    it('伺服器回的是別人的資料（別的分頁換人登入）：不存', async () => {
+        signIn('u1');
         store.clear();
-        win.fetch = async () => { win.eval('state.user = null'); return { ok: true, status: 200, type: 'basic', json: async () => DATA }; };
+        serve('u2');
         await win.refreshOfflineCopy();
-        expect(store.size).toBe(0);
+        expect(saved()).toBeNull();
     });
-    it('登出時副本正在更新：等它結束才刪，不會又被寫回來', async () => {
-        win.setSessionUser({ id: 'u1' });
-        win.eval('offlineStale = true');
+    it('存檔後還沒更新就關掉 app：下次開會更新，不管副本多新', async () => {
+        signIn('u1');
+        serve('u1');
+        await win.refreshOfflineCopy();
+        expect(saved().savedAt).toBe(SAVED); // 還新，不必更新
+        win.fetch = offline;
+        await win.apiFetch('/api/records/cupping', { method: 'POST', body: {} }).catch(() => {});
+        expect(win.localStorage.getItem('coffee-review:offline-stale')).toBe('1');
+        serve('u1');
+        await win.refreshOfflineCopy();
+        expect(saved().savedAt).toBeGreaterThan(SAVED);
+        expect(win.localStorage.getItem('coffee-review:offline-stale')).toBeNull();
+    });
+    it('登出時正在更新：先刪、等它結束再刪一次', async () => {
+        signIn('u1');
+        store.clear();
         let finish;
-        win.fetch = () => new Promise(r => { finish = () => r({ ok: true, status: 200, type: 'basic', json: async () => DATA }); });
+        win.fetch = () => new Promise(r => { finish = () => r(json({ ...DATA, user_id: 'u1' })); });
         win.refreshOfflineCopy();
         await new Promise(r => setTimeout(r, 0));
         const out = win.signOutUser().catch(() => {}); // jsdom 沒有實作換頁
@@ -98,8 +163,10 @@ describe('存副本', () => {
         await out;
         expect(store.size).toBe(0);
     });
-    it('清掉副本', async () => {
-        await win.clearOfflineCopy();
+    it('登入過期就刪掉', async () => {
+        win.sessionStorage.setItem('coffee-review:auth-reloaded', '1');
+        win.fetch = async () => ({ ok: false, status: 401, type: 'basic' });
+        await win.apiFetch('/api/shops').catch(() => {});
         expect(store.size).toBe(0);
     });
 });
