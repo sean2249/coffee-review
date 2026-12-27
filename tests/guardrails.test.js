@@ -14,22 +14,40 @@ const expectNone = items => expect(items, items.join('\n')).toHaveLength(0);
 const worker = list('src/worker', '.ts').filter(f => !f.endsWith('.d.ts'));
 
 describe('使用者之間的隔離', () => {
-    const OWNED = ['cupping_records', 'tasting_records', 'cupping_sessions', 'cupping_session_cups', 'shop_notes', 'brew_plans', '\\$\\{table\\}'];
+    const OWNED = 'cupping_records|tasting_records|cupping_sessions|cupping_session_cups|shop_notes|brew_plans|\\$\\{table\\}';
     // 只查擁有者是誰，拿來判斷要不要回 404。
-    const ALLOWED = ['select user_id from cupping_sessions where id = ?1'];
-    const statements = source => [...source.matchAll(/(['`])((?:select|update|delete)\b[\s\S]*?)\1/g)].map(m => m[2]);
-    const unscoped = source => statements(source).filter(sql =>
-        new RegExp(`\\b(?:from|update)\\s+(?:${OWNED.join('|')})\\b|\\$\\{table\\}`).test(sql)
-        && !/user_id = \?/.test(sql) && !ALLOWED.includes(sql));
+    const ALLOWED = 'select user_id from cupping_sessions where id = ?1';
+    // 每一次讀或改有擁有者的表，到下一張表之前都要看到 user_id 條件。逐段看，不看整句：
+    // union 的其中一段、join 進來的表、巢狀樣板都不能漏。
+    const unscoped = source => {
+        const text = source.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '').replaceAll(ALLOWED, '');
+        const missing = [...text.matchAll(new RegExp(`\\b(?:from|join|update)\\s+(?:${OWNED})`, 'g'))]
+            .filter(m => {
+                const rest = text.slice(m.index + m[0].length).split(/\b(?:from|join|union|update)\s|;\n/)[0];
+                return !/user_id = \?/.test(rest);
+            })
+            .map(m => text.slice(m.index, m.index + 80).replace(/\s+/g, ' '));
+        // upsert 撞到同一個 id 時會改到那一列：也要確認是自己的
+        const upserts = [...text.matchAll(/on conflict \(id\) do update([\s\S]*?)`/g)].filter(m => !/user_id = \?/.test(m[1])).map(m => m[0]);
+        return [...missing, ...upserts];
+    };
 
-    it('抓得到漏掉 user_id 的查詢', () => {
-        expect(unscoped("db.prepare('select * from cupping_records where id = ?1')")).toHaveLength(1);
-        expect(unscoped('db.prepare(`delete from ${table} where id = ?1`)')).toHaveLength(1);
-        expect(unscoped("db.prepare('select * from shops order by name')")).toHaveLength(0);
+    it.each([
+        ["prepare('select * from cupping_records where id = ?1')", 1],
+        ['prepare(`delete from ${table} where id = ?1`)', 1],
+        ['prepare(`update ${table} set x = 1 where id = ?1`)', 1],
+        ['`select shop_id from cupping_records where user_id = ?1 union select shop_id from tasting_records`', 1],
+        ['`select * from shops s join shop_notes n on n.shop_id = s.id`', 1],
+        ['`insert into cupping_sessions (id) values (?1) on conflict (id) do update set title = excluded.title`', 1],
+        ["prepare('select * from shops order by name')", 0],
+        ["prepare('select * from brew_plans where id = ?1 and user_id = ?2')", 0],
+    ])('檢查本身：%s → %i 個問題', (source, count) => {
+        expect(unscoped(source)).toHaveLength(count);
     });
 
     it.each(worker)('%s：有擁有者的表，每個查詢都帶 user_id', file => {
-        const source = read(file).replace(/update \$\{table\} set[^`]*/, ''); // updateStatement 由型別要求 user_id
+        // updateStatement 的 where 由參數組成，型別（Scope）要求要有 user_id
+        const source = file.endsWith('lib/sql.ts') ? read(file).replace('update ${table} set ${set} where ${where}', '') : read(file);
         expectNone(unscoped(source));
     });
 });

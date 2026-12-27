@@ -49,7 +49,7 @@ routes.post('/api/shops', async (c) => {
     return c.json(row, 201);
 });
 
-// 店家是共用的，沒有擁有者條件是刻意的。畫面上唯一的更新方式是「從 Google 重新同步」。
+// 店家是所有登入者共用的，所以沒有擁有者條件。
 routes.patch('/api/shops/:id', async (c) => {
     const values = pick('shops', await readJson(c), SHOP_UPDATE_COLS);
     values.updated_at = nowIso();
