@@ -36,6 +36,9 @@ describe('換頁', () => {
         heading.blur();
         win.announceRoute(['me']);
         expect(doc.activeElement).not.toBe(heading);
+        win.location.hash = '#/me?q=x'; // 只是篩選參數變了
+        win.announceRoute(['me']);
+        expect(doc.activeElement).not.toBe(heading);
         win.location.hash = '#/shops';
         win.announceRoute(['shops']);
         expect(doc.activeElement).toBe(heading);
