@@ -54,6 +54,27 @@ describe('計時', () => {
         expect(closed).toBe(1);
     });
 
+    it('切到背景再回來，螢幕常亮會重新要一次', async () => {
+        const locks = [];
+        Object.defineProperty(win.navigator, 'wakeLock', { configurable: true, value: { request: async () => {
+            const lock = { released: false, release() { this.released = true; } };
+            locks.push(lock);
+            return lock;
+        } } });
+        Object.defineProperty(doc, 'visibilityState', { configurable: true, value: 'visible' });
+        const root = doc.createElement('div');
+        doc.body.append(root);
+        const { dispose } = win.mountBrewTimer(root, PLAN, { now: () => 0, cue: { unlock() {}, play() {}, close() {} } });
+        root.querySelector('#brew-toggle').click();
+        await new Promise(r => setTimeout(r, 0));
+        locks[0].released = true; // 系統在背景時放掉
+        doc.dispatchEvent(new win.Event('visibilitychange'));
+        await new Promise(r => setTimeout(r, 0));
+        expect(locks.map(l => l.released)).toEqual([true, false]);
+        dispose();
+        expect(locks.every(l => l.released)).toBe(true);
+    });
+
     it('暫停後離開頁面也會收掉聲音；忘了按停會自動停', async () => {
         let now = 0;
         const root = doc.createElement('div');
