@@ -257,8 +257,9 @@ rejects, `apiFetch` answers GETs from it through `offlineAnswer`, in the Worker'
   old copy would overwrite newer data on the server. A new edit screen must do the same.
 - Refreshed a few seconds after boot when over an hour old or marked stale (every write marks it
   before it is sent), and after writes. Stored only when the export's `user_id` is this tab's user.
-- Not used after 7 days without a refresh. Deleted on sign-out (all tabs), when another user signs
-  in, and when Access says the session expired.
+- Deleted after 7 days without a refresh, on sign-out (all tabs), at the first refresh after
+  another user signs in, and when a request from the open app finds the session expired. A visit
+  that Access redirects before `app.js` runs does not delete it.
 - Before the user is known, only `/api/me` is answered (`identityFromCopy`); the first online
   response re-checks the identity. `onBackOnline` redraws read-only pages only.
 - A new GET endpoint that a read-only page needs gets a branch in `offlineAnswer`.

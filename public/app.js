@@ -589,7 +589,11 @@ async function readOfflineCopy() {
     try {
         const res = await caches.match(OFFLINE_KEY, { cacheName: OFFLINE_CACHE });
         const copy = res ? await res.json() : null;
-        return copy && Date.now() - copy.savedAt < OFFLINE_KEEP_MS ? copy : null;
+        if (copy && Date.now() - copy.savedAt >= OFFLINE_KEEP_MS) {
+            await clearOfflineCopy();
+            return null;
+        }
+        return copy;
     } catch {
         return null; // 沒有 Cache API 或被封鎖：就是沒有離線副本
     }
@@ -708,7 +712,7 @@ async function answerOffline(path, { method, fresh }, error) {
 // 網路回來：先確認身分，再重畫目前這頁。只有「正在顯示副本」的唯讀頁面才重畫，
 // 表單、計劃編輯、計時中的畫面都不動。
 async function onBackOnline() {
-    if (!document.getElementById('offline-bar')) return;
+    if (!identityFromCopy && !document.getElementById('offline-bar')) return;
     showOfflineBar(null);
     await initAuth();
     const { parts } = parseHash();
@@ -5146,10 +5150,12 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         try {
             // 位置只用在「找附近的店」；自己打字搜尋時不送。
             const places = await placesSearchText(query, nearby ? here : null);
+            // 附近的結果先記著：查的時候使用者去打字，清空後還要看得到。
+            if (nearby) nearbyPlaces = places || [];
             // 使用者已改字或關掉 modal → 這是過期回應，不能蓋掉現在的畫面。
-            if (seq !== googleSeq || !document.body.contains(backdrop)) return;
+            if (!document.body.contains(backdrop)) return;
+            if (seq !== googleSeq && !(nearby && !searchEl.value.trim())) return;
             if (nearby) {
-                nearbyPlaces = places || [];
                 showNearby();
                 return;
             }
@@ -7859,11 +7865,19 @@ function applyShopNoteToEditor(note) {
     setNotes('sn-service-notes',  note.service_notes);
 }
 
+// 讀不到伺服器上的筆記就改看副本，但不給編輯：拿舊的去改，存檔會蓋掉較新的。
+async function loadShopNote(shopId) {
+    try {
+        return { note: await api.getShopNote(shopId, { fresh: true }), readOnly: false };
+    } catch {
+        return { note: await api.getShopNote(shopId), readOnly: true };
+    }
+}
+
 // 掛載唯讀卡並接上「編輯」；編輯完存檔後重新掛回唯讀卡，不整頁重繪。
-function mountShopNoteCard(host, shopId, note) {
+function mountShopNoteCard(host, shopId, note, { readOnly = false } = {}) {
     host.innerHTML = renderShopNoteCard(note);
-    // 離線時看到的可能是舊的筆記，不給改；連回來會重畫。
-    document.getElementById('shop-note-edit').hidden = !!document.getElementById('offline-bar');
+    document.getElementById('shop-note-edit').hidden = readOnly;
     document.getElementById('shop-note-edit').addEventListener('click', () => {
         host.innerHTML = renderShopNoteEditor();
         initTagSections(document.getElementById('shop-note-sections'));
@@ -7890,10 +7904,10 @@ async function viewShopDetail(root, shopId) {
     const isCurrent = captureRoute();
     root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
     try {
-        const [fetched, allRecords, shopNote] = await Promise.all([
+        const [fetched, allRecords, { note: shopNote, readOnly: noteReadOnly }] = await Promise.all([
             api.getShop(shopId),
             api.listRecords({ type: 'all', withEvaluations: true, shopId }),
-            api.getShopNote(shopId),
+            loadShopNote(shopId),
         ]);
         if (!isCurrent()) return;
         // 杯測場次攤成單杯：豆源店家掛在杯上，連到這家店的每一杯各算一筆。
@@ -7965,7 +7979,7 @@ async function viewShopDetail(root, shopId) {
         // 店家的客觀欄位一律來自 Google Places，唯一的更新路徑就是重新同步。
         document.getElementById('shop-resync').addEventListener('click', e =>
             resyncShopFromGoogle(shop, e.currentTarget));
-        mountShopNoteCard(document.getElementById('shop-note-host'), shopId, shopNote);
+        mountShopNoteCard(document.getElementById('shop-note-host'), shopId, shopNote, { readOnly: noteReadOnly });
         document.getElementById('shop-delete').addEventListener('click', async () => {
             // FK 已改成 RESTRICT：有記錄的店家 DB 會直接擋下，不再連坐刪除任何人的記錄。
             if (records.length > 0) {

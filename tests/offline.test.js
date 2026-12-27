@@ -78,6 +78,14 @@ describe('斷線時', () => {
         signIn('u1');
         store.set('/offline-copy', JSON.stringify({ ...COPY, savedAt: Date.now() - 8 * 86_400_000 }));
         await expect(win.apiFetch('/api/shops')).rejects.toThrow('Failed to fetch');
+        expect(store.size).toBe(0); // 過期的直接刪掉
+    });
+    it('店家筆記只有伺服器讀得到時才能編輯', async () => {
+        signIn('u1');
+        win.fetch = offline;
+        expect(await win.loadShopNote('a')).toEqual({ note: DATA.shop_notes[0], readOnly: true });
+        win.fetch = async () => json({ id: 'new' });
+        expect(await win.loadShopNote('a')).toEqual({ note: { id: 'new' }, readOnly: false });
     });
     it('完成評分沒拿到回應時，不會用副本判斷場次還在評分', async () => {
         signIn('u1');
@@ -106,6 +114,18 @@ describe('網路回來', () => {
         const count = renders();
         await win.onBackOnline();
         expect(count()).toBe(0);
+    });
+    it('連回來時確認身分失敗：下一個成功的請求會再確認一次', async () => {
+        win.fetch = offline;
+        await win.initAuth();
+        win.showOfflineBar(null);
+        win.fetch = async path => { if (path === '/api/me') throw new TypeError('flaky'); return json([]); };
+        await win.apiFetch('/api/shops');
+        await new Promise(r => setTimeout(r, 0));
+        win.fetch = async path => json(path === '/api/me' ? { user_id: 'u2', email: 'b' } : []);
+        await win.apiFetch('/api/shops');
+        await new Promise(r => setTimeout(r, 0));
+        expect(win.currentUserId()).toBe('u2');
     });
     it('身分是從副本來的，連上後換成伺服器認得的人', async () => {
         win.fetch = offline;
