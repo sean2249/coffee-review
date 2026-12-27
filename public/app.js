@@ -643,6 +643,7 @@ const signOutChannel = 'BroadcastChannel' in window ? new BroadcastChannel('coff
 signOutChannel?.addEventListener('message', async () => {
     clearTimeout(offlineTimer);
     state.user = null;
+    ['cupping', 'tasting'].forEach(clearFormDraft);
     await offlineSaving;
     await clearOfflineCopy();
 });
@@ -4667,10 +4668,8 @@ async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = 
     if (typedEarly) {
         formLeaveGuard.baseline = blank;
         scheduleFormDraft();
-        return; // 已經在填新的了，不再問要不要接著填舊的
     }
-    if (recordId || prefill?.fromId || prefill?.planId) return;
-    offerFormDraft(mode);
+    if (!recordId) offerFormDraft(mode);
 }
 
 // ─── 表單暫存（沖煮 / 品鑑，#178） ───────────────────────────────────────────
@@ -4695,10 +4694,13 @@ function clearFormDraft(mode) {
     } catch { /* 沒得存就沒得刪 */ }
 }
 
+// 還沒回答要不要接著填舊的那份：這段時間不覆蓋、不刪掉它。
+const draftOfferOpen = () => !!document.querySelector('.draft-offer');
+
 function saveFormDraft() {
     clearTimeout(draftTimer);
     const form = formLeaveGuard?.form;
-    if (!form || form.recordId || state.currentForm !== form || formPayloadSnapshot(form.mode) === formLeaveGuard.baseline) return;
+    if (!form || !state.user || draftOfferOpen() || form.recordId || state.currentForm !== form || formPayloadSnapshot(form.mode) === formLeaveGuard.baseline) return;
     try {
         localStorage.setItem(DRAFT_PREFIX + form.mode,
             JSON.stringify({ userId: currentUserId(), savedAt: Date.now(), payload: buildFormPayload(form.mode) }));
@@ -4721,12 +4723,17 @@ function offerFormDraft(mode) {
             <button type="button" class="btn btn-sm btn-outline-secondary" data-draft="drop">不要了</button>
             <button type="button" class="btn btn-sm btn-primary" data-draft="restore">接著填</button>
         </div>`;
-    box.addEventListener('click', e => {
+    box.addEventListener('click', async e => {
         const action = e.target.closest('[data-draft]')?.dataset.draft;
         if (!action) return;
+        if (action === 'restore' && formHasUnsavedInput()) {
+            const ok = await confirmDialog({ title: '接著填', message: '會換掉你剛剛填的內容，確定嗎？', confirmText: '換掉' });
+            if (!ok || !box.isConnected) return;
+        }
         box.remove();
         if (action === 'restore') applyRecordToForm(mode, draft.payload);
         else clearFormDraft(mode);
+        scheduleFormDraft();
     });
     document.querySelector('.record-form').prepend(box);
 }
@@ -4770,7 +4777,7 @@ async function askFormLeave(guard) {
     const ok = await confirmFormLeave();
     leavePromptOpen = false;
     if (formLeaveGuard !== guard) return false;
-    if (ok) clearFormDraft(guard.form.mode);
+    if (ok && !draftOfferOpen()) clearFormDraft(guard.form.mode);
     if (!ok && location.hash !== guard.hash) history.pushState(history.state, '', guard.hash);
     return ok;
 }
@@ -6711,6 +6718,7 @@ async function submitForm() {
     // 存檔期間使用者可能已離開：店家筆記送出前先快照，回來後不管還在不在都用快照存；
     // 也不把人從別頁拉回記錄頁。
     const stillHere = () => state.currentForm === form;
+    const keepOldDraft = draftOfferOpen(); // 存的是新的這筆，舊的那份還沒決定
     const noteSnapshot = snapshotFormShopNote();
     const saveNote = () => saveShopNoteSnapshot(noteSnapshot, { updateBaseline: stillHere() });
     try {
@@ -6723,7 +6731,7 @@ async function submitForm() {
             else showErrorToast('記錄已更新，但店家筆記沒存起來，請再存一次');
         } else {
             const created = await api.createRecord(mode, payload);
-            clearFormDraft(mode);
+            if (!keepOldDraft) clearFormDraft(mode);
             invalidateSuggestions();
             const noteSaved = await saveNote();
             // 接著就離開表單：筆記沒存成功的話編輯內容也跟著消失，得說清楚。
@@ -7767,7 +7775,8 @@ async function refreshShopIfStale(shop) {
 
 // 平均分落在哪一級就用那一級的徽章（#64）；沒有評分過是灰色的「未評分」。
 function shopAverageMarkup(avg) {
-    const tier = tierFromScore(avg);
+    // 先取到畫面上的一位小數再分級：82.97 顯示 83.0，就要是 83 分那一級。
+    const tier = tierFromScore(avg === null ? null : Number(avg.toFixed(1)));
     return tierBadgeHtml(tier, tier ? `${tier.medal} ${avg.toFixed(1)}` : null);
 }
 

@@ -39,7 +39,7 @@ describe('比較兩筆', () => {
     });
 });
 
-it.each([[null, '未評分', ''], [82.7, 'D 82.7', 't-d'], [85.8, 'C 85.8', 't-c']])('店家平均 %s → %s', (avg, text, cls) => {
+it.each([[null, '未評分', ''], [82.7, 'D 82.7', 't-d'], [82.97, 'C 83.0', 't-c'], [85.8, 'C 85.8', 't-c']])('店家平均 %s → %s', (avg, text, cls) => {
     const box = doc.createElement('div');
     box.innerHTML = win.shopAverageMarkup(avg);
     expect(box.textContent).toBe(text);
