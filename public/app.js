@@ -3940,7 +3940,9 @@ function mountBrewTimer(root, plan, { now = Date.now, cue = createBrewCue() } = 
         if (!watch.running || document.visibilityState !== 'visible') return;
         try {
             const lock = await navigator.wakeLock?.request('screen');
-            if (wakeLock || !watch.running) lock?.release(); // 等的時候已經暫停，或另一次先要到了
+            // 切到背景時系統已經放掉的那個不算數
+            const held = wakeLock && !wakeLock.released;
+            if (held || !watch.running) lock?.release(); // 等的時候已經暫停，或另一次先要到了
             else wakeLock = lock;
         } catch { /* 省電模式等情況會拒絕，計時照常 */ }
     };
