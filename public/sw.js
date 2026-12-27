@@ -3,7 +3,7 @@
 //   • 同源的頁面與檔案（含 vendor/）: network-first，離線才用快取
 //   • /api/* 與 /cdn-cgi/*: pass-through, always go to network
 
-const VERSION = 'v46';
+const VERSION = 'v47';
 const CACHE = `coffee-review-${VERSION}`;
 
 const APP_SHELL = [

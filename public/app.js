@@ -13,6 +13,7 @@
      #/shops               shop list / management（含搜尋）
      #/shops/<id>          shop detail + linked records
      #/cards               風味練習（閃卡）
+     #/compare/<a>/<b>     比較兩筆，<a> = cupping-<id> 或 tasting-<id>
      #/beans[/<豆名>]       我的豆子：同一支豆的所有記錄
      #/plans/<id>/brew     照著計劃沖（計時）
    ========================================================================== */
@@ -818,6 +819,7 @@ async function signOutUser() {
     // 等它結束再刪，否則可能刪完又被寫回來；網路太慢最多等 2 秒。
     await Promise.race([offlineSaving, new Promise(resolve => setTimeout(resolve, 2000))]);
     await clearOfflineCopy();
+    ['cupping', 'tasting'].forEach(clearFormDraft);
     window.location.assign('/cdn-cgi/access/logout');
 }
 
@@ -2013,6 +2015,8 @@ async function renderRoute() {
         await viewShopDetail(root, parts[1]);
     } else if (parts[0] === 'me') {
         viewAccount(root);
+    } else if (parts[0] === 'compare') {
+        await viewCompare(root, parts.slice(1));
     } else if (parts[0] === 'beans') {
         await viewBeans(root, parts[1] ? decodeURIComponent(parts[1]) : null);
     } else if (parts[0] === 'cards') {
@@ -2553,8 +2557,16 @@ async function viewRecordsList(root, query = {}) {
             <select class="form-select form-select-sm" id="list-group" aria-label="分組">
                 ${Object.entries(GROUP_OPTIONS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
             </select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="list-compare" aria-pressed="false">比較</button>
         </div>
+        <p class="compare-hint" id="compare-hint" role="status"></p>
         <div id="records-list" class="records-list"></div>`;
+    comparePicks = null;
+    document.getElementById('list-compare').addEventListener('click', () => {
+        comparePicks = comparePicks ? null : [];
+        drawCompareMode();
+    });
+    document.getElementById('records-list').addEventListener('click', onCompareClick);
 
     // 舊連結 ?shop= 已讀成 q，網址也改寫成 ?q=。
     if (query.shop && !query.q) syncFilterToHash();
@@ -2699,6 +2711,7 @@ function renderCards() {
     container.innerHTML = group === 'none'
         ? sortRecords(rows, sort).map(r => renderRecordCard(r, kw)).join('')
         : groupRecords(rows, group, sort).map(g => renderRecordGroup(g, kw)).join('');
+    drawCompareMode();
 }
 
 // 沒取名的場次用建立時間當名字：同一天的好幾場在清單上才分得出來。
@@ -2849,6 +2862,119 @@ function viewNewModePicker(root) {
                 ${newModePickerOptions()}
             </div>
         </div>`;
+}
+
+// ─── View: 比較兩筆 (#/compare/<type>-<id>/<type>-<id>，#28) ─────────────────
+// 差 1 分以上才標出來：調整分每格 0.5，差半格多半只是當天的感覺。
+const COMPARE_GAP = 1;
+
+function compareRecordPair(a, b) {
+    const [va, vb] = [a, b].map(r => recordAdjustments(r._type, r));
+    const names = r => [...new Set(recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).map(m => m.name))];
+    const [fa, fb] = [names(a), names(b)];
+    return {
+        scores: adjustmentFields.map(({ key, label }) => {
+            const both = typeof va[key] === 'number' && typeof vb[key] === 'number';
+            const gap = both ? va[key] - vb[key] : 0;
+            return { label, a: va[key], b: vb[key], higher: Math.abs(gap) < COMPARE_GAP ? null : gap > 0 ? 'a' : 'b' };
+        }),
+        flavors: { both: fa.filter(n => fb.includes(n)), a: fa.filter(n => !fb.includes(n)), b: fb.filter(n => !fa.includes(n)) },
+        brewing: a._type === 'cupping' && b._type === 'cupping'
+            ? brewingRows(a, { showEmpty: true }).map(([label, v], i) => ({ label, a: v, b: brewingRows(b, { showEmpty: true })[i][1] }))
+                .filter(row => row.a !== '—' || row.b !== '—')
+            : [],
+    };
+}
+
+// 兩筆疊在同一組刻度上；第二筆用虛線，不只靠顏色分。
+function compareRadarMarkup(a, b) {
+    const values = [a, b].map(r => recordAdjustments(r._type, r));
+    const box = { cx: 150, cy: 122, radius: 88 };
+    const top = Math.max(...values.flatMap(v => Object.values(v)).filter(v => typeof v === 'number'), 2);
+    const shapes = values.map(v => radarGeometry(v, box, top));
+    if (shapes.some(g => !g)) return '';
+    return `<svg class="radar compare-radar" viewBox="0 0 300 244" role="img" aria-label="兩筆的 8 項評分疊圖，數字見下表">
+        ${shapes[0].rings.map(({ value, points }) => `<polygon class="radar-ring${value === 0 ? ' is-zero' : ''}" points="${radarPoints(points)}"></polygon>`).join('')}
+        ${shapes.map((g, i) => `<polygon class="compare-shape is-${i ? 'b' : 'a'}" points="${radarPoints(g.shape)}"></polygon>`).join('')}
+        ${shapes[0].labels.map(l => `<text class="radar-label" x="${l.x.toFixed(1)}" y="${l.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle">${l.text}</text>`).join('')}
+    </svg>`;
+}
+
+function compareHeadMarkup(r, side) {
+    const tier = scoreTier(r);
+    const shop = shopName(r.shop_id);
+    return `<th scope="col"><a class="compare-title" href="${recordHref(r)}"><span class="compare-key is-${side}" aria-hidden="true"></span>${escapeHtml(deriveTitle(r))}</a>
+        <span class="compare-sub">${escapeHtml([shop, fmtDate(recordDateIso(r))].filter(Boolean).join(' · '))}</span>
+        ${tierBadgeHtml(tier, tier ? `${tier.medal} ${formatCupScore(r)}` : null)}</th>`;
+}
+
+function compareMarkup(a, b) {
+    const d = compareRecordPair(a, b);
+    const cell = (text, win) => `<td class="${win ? 'is-higher' : ''}">${escapeHtml(text)}${win ? '<span class="visually-hidden">（較高）</span>' : ''}</td>`;
+    const row = (label, x, y, higher = null) => `<tr><th scope="row">${escapeHtml(label)}</th>${cell(x, higher === 'a')}${cell(y, higher === 'b')}</tr>`;
+    const flavorRow = (label, names) => (names.length ? `<div class="detail-eval-row"><span class="detail-eval-key">${label}</span><span class="detail-eval-val">${names.map(escapeHtml).join('、')}</span></div>` : '');
+    const { both, a: onlyA, b: onlyB } = d.flavors;
+    return `${brewBackHeader('#/records', '比較')}
+        <div class="card"><div class="card-body">
+            ${compareRadarMarkup(a, b)}
+            <table class="compare-table">
+                <thead><tr><td></td>${compareHeadMarkup(a, 'a')}${compareHeadMarkup(b, 'b')}</tr></thead>
+                <tbody>${d.scores.map(s => row(s.label, formatAdjustment(s.a), formatAdjustment(s.b), s.higher)).join('')}
+                    ${d.brewing.map(p => row(p.label, p.a, p.b)).join('')}</tbody>
+            </table>
+        </div></div>
+        ${both.length + onlyA.length + onlyB.length ? `<div class="card"><div class="card-body">
+            <h3 class="card-title"><i class="bi bi-tags" aria-hidden="true"></i>風味</h3>
+            ${flavorRow('都有', both)}${flavorRow('只有左邊', onlyA)}${flavorRow('只有右邊', onlyB)}
+        </div></div>` : ''}`;
+}
+
+async function viewCompare(root, refs) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+    const parsed = refs.map(ref => String(ref || '').match(/^(cupping|tasting)-(.+)$/));
+    if (parsed.length !== 2 || parsed.some(m => !m)) { viewNotFound(root); return; }
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    try {
+        const [, ...rows] = await Promise.all([refreshShopsCache(), ...parsed.map(([, type, id]) => api.getRecord(type, id))]);
+        if (!isCurrent()) return;
+        if (rows.some(r => !r)) { viewNotFound(root); return; }
+        const [a, b] = rows.map((r, i) => ({ ...r, _type: parsed[i][1] }));
+        root.innerHTML = compareMarkup(a, b);
+    } catch (e) {
+        if (isCurrent()) brewLoadError(root, e);
+    }
+}
+
+// 列表的比較模式：點卡片是選取，選滿兩筆就過去。離開列表頁自動結束。
+let comparePicks = null;
+
+function drawCompareMode() {
+    const btn = document.getElementById('list-compare');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', String(!!comparePicks));
+    btn.textContent = comparePicks ? '取消比較' : '比較';
+    const hint = document.getElementById('compare-hint');
+    hint.textContent = comparePicks ? `點兩筆沖煮或品鑑來比較（${comparePicks.length} / 2）` : '';
+    document.querySelectorAll('#records-list .record-card').forEach(card =>
+        card.classList.toggle('is-picked', !!comparePicks?.includes(card.getAttribute('href'))));
+}
+
+function onCompareClick(e) {
+    const card = comparePicks && e.target.closest('.record-card');
+    if (!card || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    const href = card.getAttribute('href');
+    if (!/^#\/(cupping|tasting)\//.test(href)) {
+        showToast('杯測請到場次頁看排名；這裡只比較沖煮和品鑑');
+        return;
+    }
+    comparePicks = comparePicks.includes(href) ? comparePicks.filter(h => h !== href) : [...comparePicks, href];
+    if (comparePicks.length === 2) {
+        navigate(`/compare/${comparePicks.map(h => h.slice(2).replace('/', '-')).join('/')}`);
+        return;
+    }
+    drawCompareMode();
 }
 
 // ─── View: record detail (read-only) ───────────────────────────────────────
@@ -3474,10 +3600,11 @@ const RADAR_LABELS = {
 const RADAR_MIN = -2;
 
 // values：recordAdjustments 的結果。有任何一項未判斷就回 null（形狀會誤導，不畫）。
-function radarGeometry(values, { cx, cy, radius }) {
+// top：和別筆疊圖時共用的最高分。
+function radarGeometry(values, { cx, cy, radius }, top = 2) {
     const scores = adjustmentFields.map(f => values[f.key]);
     if (scores.some(v => typeof v !== 'number')) return null;
-    const max = Math.max(2, Math.ceil(Math.max(...scores)));
+    const max = Math.ceil(Math.max(top, ...scores));
     const at = (i, v) => {
         const angle = (Math.PI * 2 * i) / adjustmentFields.length - Math.PI / 2;
         const r = (radius * (v - RADAR_MIN)) / (max - RADAR_MIN);
@@ -4395,6 +4522,9 @@ async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = 
     setFormMode(mode);
     initAdjustmentWidget(mode);
     bindFormHandlers();
+    const formEl = document.querySelector('.record-form');
+    formEl.addEventListener('input', scheduleFormDraft);
+    formEl.addEventListener('click', scheduleFormDraft);
 
     await refreshShopsCache();
     if (!isCurrent() || state.currentForm !== form) return;
@@ -4430,7 +4560,68 @@ async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = 
             }
         }
     }
-    if (isCurrent() && state.currentForm === form) guardFormLeave(form);
+    if (!isCurrent() || state.currentForm !== form) return;
+    guardFormLeave(form);
+    if (recordId || prefill?.fromId || prefill?.planId) return;
+    offerFormDraft(mode);
+}
+
+// ─── 表單暫存（沖煮 / 品鑑，#178） ───────────────────────────────────────────
+// 防的是 app 被系統關掉、分頁當掉：打到一半的內容留在這台裝置，下次開同一種表單時問要不要接著填。
+// 存檔成功、或自己選擇離開，就刪掉。店家筆記不在裡面。
+const DRAFT_PREFIX = 'coffee-review:unsaved:';
+let draftTimer = null;
+
+function readFormDraft(mode) {
+    try {
+        const d = JSON.parse(localStorage.getItem(DRAFT_PREFIX + mode));
+        return d && d.userId === currentUserId() && d.payload && typeof d.payload === 'object' ? d : null;
+    } catch {
+        return null;
+    }
+}
+
+function clearFormDraft(mode) {
+    clearTimeout(draftTimer);
+    try {
+        localStorage.removeItem(DRAFT_PREFIX + mode);
+    } catch { /* 沒得存就沒得刪 */ }
+}
+
+function saveFormDraft() {
+    clearTimeout(draftTimer);
+    const form = formLeaveGuard?.form;
+    if (!form || form.recordId || state.currentForm !== form || !formHasUnsavedInput()) return;
+    try {
+        localStorage.setItem(DRAFT_PREFIX + form.mode,
+            JSON.stringify({ userId: currentUserId(), savedAt: Date.now(), payload: buildFormPayload(form.mode) }));
+    } catch { /* 存不了就跟以前一樣，只有離開提醒 */ }
+}
+
+function scheduleFormDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveFormDraft, 500);
+}
+
+function offerFormDraft(mode) {
+    const draft = readFormDraft(mode);
+    if (!draft) return;
+    const at = new Date(draft.savedAt);
+    const box = document.createElement('div');
+    box.className = 'card draft-offer';
+    box.innerHTML = `<p>有一份還沒存的${TYPE_LABELS[mode]}（${fmtDate(at.toISOString())} ${formatClockTime(at)}）</p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-draft="drop">不要了</button>
+            <button type="button" class="btn btn-sm btn-primary" data-draft="restore">接著填</button>
+        </div>`;
+    box.addEventListener('click', e => {
+        const action = e.target.closest('[data-draft]')?.dataset.draft;
+        if (!action) return;
+        box.remove();
+        if (action === 'restore') applyRecordToForm(mode, draft.payload);
+        else clearFormDraft(mode);
+    });
+    document.querySelector('.record-form').prepend(box);
 }
 
 // ─── 離開提醒（沖煮 / 品鑑，#169） ──────────────────────────────────────────
@@ -4472,6 +4663,7 @@ async function askFormLeave(guard) {
     const ok = await confirmFormLeave();
     leavePromptOpen = false;
     if (formLeaveGuard !== guard) return false;
+    if (ok) clearFormDraft(guard.form.mode);
     if (!ok && location.hash !== guard.hash) history.pushState(history.state, '', guard.hash);
     return ok;
 }
@@ -6405,6 +6597,7 @@ async function submitForm() {
             else showErrorToast('記錄已更新，但店家筆記沒存起來，請再存一次');
         } else {
             const created = await api.createRecord(mode, payload);
+            clearFormDraft(mode);
             invalidateSuggestions();
             const noteSaved = await saveNote();
             // 接著就離開表單：筆記沒存成功的話編輯內容也跟著消失，得說清楚。
@@ -7446,6 +7639,12 @@ async function refreshShopIfStale(shop) {
     }
 }
 
+// 平均分落在哪一級就用那一級的徽章（#64）；沒有評分過是灰色的「未評分」。
+function shopAverageMarkup(avg) {
+    const tier = tierFromScore(avg);
+    return tierBadgeHtml(tier, tier ? `${tier.medal} ${avg.toFixed(1)}` : null);
+}
+
 // ─── View: shops list ───────────────────────────────────────────────────────
 async function viewShopsList(root) {
     if (renderAccessGate(root)) return;
@@ -7498,7 +7697,7 @@ async function viewShopsList(root) {
                     <span title="沖煮"><i class="bi bi-cup"></i>${st.cupping}</span>
                     <span title="品鑑"><i class="bi bi-clipboard"></i>${st.tasting}</span>
                     <span title="杯測"><i class="bi bi-grid-3x3-gap"></i>${st.sessionCup}</span>
-                    <span title="平均分數"><i class="bi bi-star"></i>${st.avgScore != null ? st.avgScore.toFixed(1) : '-'}</span>
+                    <span title="平均分數">${shopAverageMarkup(st.avgScore)}</span>
                 </div>
             </a>`;
         }).join('');
@@ -7920,6 +8119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // iOS 可能直接關掉背景的 PWA：切到背景時先把 ② 評分到一半的內容暫存起來。
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') autosaveSession({ keepalive: true });
+        if (document.visibilityState === 'hidden') saveFormDraft();
     });
     renderRoute();
     bootRequests.clear(); // 第一頁沒用到的就丟掉，免得之後拿到舊資料

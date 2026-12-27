@@ -3058,3 +3058,27 @@ a.brew-plan-ref .brew-plan-summary-name { color: var(--accent); flex: 1; }
 }
 .shop-picker-near { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 36px; margin-bottom: 0.6rem; }
 .shop-picker-distance { float: right; margin-left: 0.5rem; color: var(--text-secondary); font-size: 0.8rem; font-weight: 400; }
+
+/* ───── 比較兩筆（#28）、表單暫存（#178） ──────────────────────────────── */
+.list-order-bar .btn { flex: 0 0 auto; white-space: nowrap; }
+.list-order-bar .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.compare-hint { margin: 0 0 0.6rem; color: var(--text-secondary); font-size: 0.88rem; }
+.compare-hint:empty { display: none; }
+.record-card.is-picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.compare-radar { --compare-a: var(--accent); --compare-b: var(--type-tasting-fg); }
+.compare-shape { fill-opacity: 0.14; stroke-width: 2.5; stroke-linejoin: round; }
+.compare-shape.is-a { fill: var(--compare-a); stroke: var(--compare-a); }
+.compare-shape.is-b { fill: var(--compare-b); stroke: var(--compare-b); stroke-dasharray: 5 4; }
+.compare-table { width: 100%; table-layout: fixed; font-size: 0.9rem; }
+.compare-table th, .compare-table td { padding: 0.45rem 0.3rem; border-bottom: 1px solid var(--border); text-align: center; vertical-align: top; overflow-wrap: anywhere; }
+.compare-table tbody th { color: var(--text-secondary); font-weight: 500; text-align: left; }
+.compare-table thead td { width: 27%; }
+.compare-title { display: block; color: var(--text-primary); font-weight: 700; text-decoration: none; }
+.compare-title:hover { color: var(--accent); }
+.compare-sub { display: block; margin: 0.15rem 0 0.35rem; color: var(--text-muted); font-size: 0.78rem; font-weight: 400; }
+.compare-key { display: inline-block; width: 1.4rem; margin-right: 0.35rem; border-top: 3px solid var(--accent); vertical-align: middle; }
+.compare-key.is-b { border-top: 3px dashed var(--type-tasting-fg); }
+.compare-table .is-higher { background: var(--accent-tint); font-weight: 800; }
+.draft-offer { padding: 0.8rem 1rem; }
+.draft-offer p { margin: 0 0 0.4rem; }
+.shop-card-stats .tier-badge { font-size: 0.82rem; }
