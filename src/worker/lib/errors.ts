@@ -35,13 +35,19 @@ export function d1ErrorCode(err: unknown): string | undefined {
     return undefined;
 }
 
+// 一個物件，後台才能用欄位篩選。不記 email、token 與 body。
+function logError(event: string, err: Error, c: Context): void {
+    console.error({ event, method: c.req.method, path: c.req.path, name: err.name, message: err.message, stack: err.stack });
+}
+
 export function onError(err: Error, c: Context): Response {
     if (err instanceof HTTPException) {
+        if (err.status >= 500) logError("http_error", err, c);
         const code = (err.cause as { code?: string } | undefined)?.code;
         return c.json(code ? { error: err.message, code } : { error: err.message }, err.status);
     }
     const code = d1ErrorCode(err);
     if (code) return c.json({ error: err.message, code }, 409);
-    console.error("unhandled", err);
+    logError("unhandled", err, c);
     return c.json({ error: "internal error" }, 500);
 }

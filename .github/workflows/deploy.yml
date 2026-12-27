@@ -24,6 +24,25 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+      # 兩個值都空時 requireAccess 會走 open 分支 = 全站無防護。它們是 repo
+      # variables（不敏感，所以刻意不是 secret），在這裡硬性檢查非空，fail closed。
+      # 放在 migration 之前：少了變數就什麼都不動，不會只改了資料庫才失敗。
+      - name: Check Access variables
+        run: |
+          test -n "${{ vars.ACCESS_TEAM_DOMAIN }}" || { echo "vars.ACCESS_TEAM_DOMAIN is not set"; exit 1; }
+          test -n "${{ vars.ACCESS_AUD }}" || { echo "vars.ACCESS_AUD is not set"; exit 1; }
+
+      # 資料庫的還原點（Time Travel bookmark）。wrangler rollback 只退程式、不退 D1；
+      # 要退資料就用這裡印出的 bookmark：wrangler d1 time-travel restore coffee-review --bookmark=<…>
+      # 只是記錄，查不到（例如 token 沒有權限）不擋部署。
+      - name: Record D1 restore point
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 time-travel info coffee-review --json
+
       # 順序是硬性的：migration 先於 deploy，否則新 Worker 會打到舊 schema。
       - name: Apply D1 migrations
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
@@ -42,16 +61,18 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 execute coffee-review --remote --file=schema/triggers.sql --yes
 
-      # 兩個值都空時 requireAccess 會走 open 分支 = 全站無防護。它們是 repo
-      # variables（不敏感，所以刻意不是 secret），在這裡硬性檢查非空，fail closed。
-      - name: Check Access variables
-        run: |
-          test -n "${{ vars.ACCESS_TEAM_DOMAIN }}" || { echo "vars.ACCESS_TEAM_DOMAIN is not set"; exit 1; }
-          test -n "${{ vars.ACCESS_AUD }}" || { echo "vars.ACCESS_AUD is not set"; exit 1; }
+      # 讓查詢規劃器認得新的索引；失敗不影響正確性。
+      - name: Refresh query planner statistics
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 execute coffee-review --remote --command="PRAGMA optimize" --yes
 
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --var ACCESS_TEAM_DOMAIN:${{ vars.ACCESS_TEAM_DOMAIN }} --var ACCESS_AUD:${{ vars.ACCESS_AUD }}
+          command: deploy --message ${{ github.sha }} --var ACCESS_TEAM_DOMAIN:${{ vars.ACCESS_TEAM_DOMAIN }} --var ACCESS_AUD:${{ vars.ACCESS_AUD }}
