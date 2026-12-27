@@ -1,7 +1,6 @@
 // Coffee Review — Service Worker
 // Cache strategy:
-//   • 整頁導航 + 同源 app shell: network-first，離線才用快取
-//   • vendor/（Bootstrap、圖示，很少變）: stale-while-revalidate
+//   • 同源的頁面與檔案（含 vendor/）: network-first，離線才用快取
 //   • /api/* 與 /cdn-cgi/*: pass-through, always go to network
 
 const VERSION = 'v43';
@@ -24,9 +23,9 @@ const APP_SHELL = [
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(CACHE)
-            .then(cache => cache.addAll(APP_SHELL).catch(() =>
-                Promise.all(APP_SHELL.map(u => cache.add(u).catch(() => null)))
-            ))
+            // reload：跳過瀏覽器的 HTTP 快取，否則新版的快取裡可能裝到舊檔
+            .then(cache => Promise.all(APP_SHELL.map(u =>
+                cache.add(new Request(u, { cache: 'reload' })).catch(() => null))))
             .then(() => self.skipWaiting())
     );
 });
@@ -82,26 +81,5 @@ self.addEventListener('fetch', event => {
         event.respondWith(networkFirst(event.request, './index.html'));
         return;
     }
-    if (url.origin === self.location.origin && !url.pathname.startsWith('/vendor/')) {
-        event.respondWith(networkFirst(event.request));
-        return;
-    }
-
-    event.respondWith((async () => {
-        const cache = await caches.open(CACHE);
-        const cached = await cache.match(event.request);
-        const networkPromise = fetch(event.request)
-            .then(res => {
-                if (res && res.ok && (res.type === 'basic' || res.type === 'cors')) {
-                    cache.put(event.request, res.clone()).catch(() => {});
-                }
-                return res;
-            })
-            .catch(() => null);
-        const res = cached || await networkPromise;
-        return res || new Response(
-            '離線且無快取',
-            { status: 504, statusText: 'Gateway Timeout', headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
-        );
-    })());
+    if (url.origin === self.location.origin) event.respondWith(networkFirst(event.request));
 });
