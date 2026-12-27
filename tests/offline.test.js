@@ -131,6 +131,7 @@ describe('網路回來', () => {
         win.fetch = offline;
         await win.initAuth();
         win.location.hash = '#/stats';
+        await new Promise(r => setTimeout(r, 0)); // 換網址自己會重畫一次，先讓它過去
         const count = renders();
         let asked = 0;
         win.fetch = async path => { if (path === '/api/me') { asked += 1; return json({ user_id: 'u1', email: 'x' }); } return json([]); };
@@ -142,6 +143,7 @@ describe('網路回來', () => {
         win.fetch = offline;
         await win.initAuth();
         win.location.hash = '#/stats';
+        await new Promise(r => setTimeout(r, 0)); // 換網址自己會重畫一次，先讓它過去
         const count = renders();
         win.fetch = async path => { if (path === '/api/me') throw new TypeError('flaky'); return json([]); };
         for (let i = 0; i < 4; i++) { await win.apiFetch('/api/shops'); await new Promise(r => setTimeout(r, 0)); }
