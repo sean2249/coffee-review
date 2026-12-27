@@ -1962,6 +1962,15 @@ function parseHash() {
     return { parts, raw, query };
 }
 
+// 手打或壞掉的網址可能不是合法的編碼（例：#/beans/%）。
+function decodePart(part) {
+    try {
+        return decodeURIComponent(part);
+    } catch {
+        return part;
+    }
+}
+
 function navigate(path) {
     if (location.hash === `#${path}`) {
         renderRoute();
@@ -1979,8 +1988,13 @@ function captureRoute() {
     return () => gen === routeGen;
 }
 
+// 離開目前頁面時要停掉的東西（計時、聲音、螢幕常亮），由那一頁自己登記。
+let routeCleanup = null;
+
 async function renderRoute() {
     routeGen += 1;
+    routeCleanup?.();
+    routeCleanup = null;
     const { parts, query } = parseHash();
     const root = document.getElementById('app');
 
@@ -2014,7 +2028,7 @@ async function renderRoute() {
     } else if (parts[0] === 'me') {
         viewAccount(root);
     } else if (parts[0] === 'beans') {
-        await viewBeans(root, parts[1] ? decodeURIComponent(parts[1]) : null);
+        await viewBeans(root, parts[1] ? decodePart(parts[1]) : null);
     } else if (parts[0] === 'cards') {
         await viewFlashcards(root);
     } else if (parts[0] === 'stats') {
@@ -3992,6 +4006,9 @@ function createStopwatch(now = Date.now) {
     };
 }
 
+// 計劃結束後還在滴，讓使用者自己按停；忘了按就在這之後自動停。
+const BREW_OVERTIME_SECONDS = 600;
+
 function brewStepTitle(b) {
     if (b.kind === 'wait') return '等待';
     return b.bloom ? `悶蒸，注到 ${fmtGrams(b.cum)} g` : `注到 ${fmtGrams(b.cum)} g`;
@@ -4040,7 +4057,7 @@ function createBrewCue() {
     };
 }
 
-function mountBrewTimer(root, plan, isCurrent, { now = Date.now, cue = createBrewCue() } = {}) {
+function mountBrewTimer(root, plan, { now = Date.now, cue = createBrewCue() } = {}) {
     const blocks = planBlocks(plan.steps);
     const { endSeconds } = planSummary(plan);
     const watch = createStopwatch(now);
@@ -4054,8 +4071,9 @@ function mountBrewTimer(root, plan, isCurrent, { now = Date.now, cue = createBre
     const keepAwake = async () => {
         if (!watch.running || document.visibilityState !== 'visible') return;
         try {
-            wakeLock = await navigator.wakeLock?.request('screen');
-            if (!watch.running || !isCurrent()) wakeLock?.release();
+            const lock = await navigator.wakeLock?.request('screen');
+            if (wakeLock || !watch.running) lock?.release(); // 等的時候已經暫停，或另一次先要到了
+            else wakeLock = lock;
         } catch { /* 省電模式等情況會拒絕，計時照常 */ }
     };
     const stop = () => {
@@ -4083,28 +4101,31 @@ function mountBrewTimer(root, plan, isCurrent, { now = Date.now, cue = createBre
             if (changed) cue.play();
         }
         const done = $('brew-done');
-        done.hidden = t < 1 || (watch.running && !m.done);
+        done.hidden = t < 1 || watch.running;
         if (!done.hidden) {
             done.href = `#/new/cupping?plan=${enc(plan.id)}&time=${Math.round(t)}`;
             done.textContent = `記下這一杯（${fmtClock(Math.round(t))}）`;
         }
-        $('brew-toggle').textContent = watch.running ? '暫停' : t > 0 ? '繼續' : '開始';
+        $('brew-toggle').textContent = watch.running ? (m.done ? '滴完了，停止' : '暫停') : t > 0 ? '繼續' : '開始';
         $('brew-reset').disabled = t === 0;
     };
+    const pause = () => {
+        watch.pause();
+        stop();
+    };
+    const dispose = () => {
+        pause();
+        cue.close();
+        document.removeEventListener('visibilitychange', keepAwake);
+    };
     const tick = () => {
-        if (!isCurrent()) { // 換頁了：停掉計時與聲音
-            stop();
-            cue.close();
-            document.removeEventListener('visibilitychange', keepAwake);
-            return;
-        }
+        if (watch.seconds() > endSeconds + BREW_OVERTIME_SECONDS) pause();
         draw();
     };
 
     $('brew-toggle').addEventListener('click', () => {
         if (watch.running) {
-            watch.pause();
-            stop();
+            pause();
         } else {
             cue.unlock();
             watch.start();
@@ -4122,7 +4143,7 @@ function mountBrewTimer(root, plan, isCurrent, { now = Date.now, cue = createBre
     });
     document.addEventListener('visibilitychange', keepAwake);
     draw();
-    return { tick };
+    return { tick, dispose };
 }
 
 async function viewBrewTimer(root, id) {
@@ -4132,7 +4153,7 @@ async function viewBrewTimer(root, id) {
         const plan = await findBrewPlan(id);
         if (!isCurrent()) return;
         if (!plan) { viewNotFound(root); return; }
-        mountBrewTimer(root, plan, isCurrent);
+        routeCleanup = mountBrewTimer(root, plan).dispose;
     } catch (e) {
         if (isCurrent()) brewLoadError(root, e);
     }
@@ -4326,7 +4347,7 @@ function exportCsv(data) {
     const rows = flattenSessionCups([
         ...data.cupping_records.map(r => ({ ...r, _type: 'cupping' })),
         ...data.tasting_records.map(r => ({ ...r, _type: 'tasting' })),
-        ...data.cupping_sessions.map(s => ({ ...s, _type: 'session', cups: data.cupping_session_cups.filter(c => c.session_id === s.id) })),
+        ...data.cupping_sessions.map(s => ({ ...s, _type: 'session', cups: data.cupping_session_cups.filter(c => c.session_id === s.id).sort((a, b) => a.position - b.position) })),
     ]).map(r => ({ ...r, shop_name: names.get(r.shop_id) }));
     const lines = [CSV_COLUMNS.map(([label]) => label), ...sortRecords(rows, 'date-desc').map(r => CSV_COLUMNS.map(([, get]) => get(r)))];
     // 開頭的 BOM 讓 Excel 用 UTF-8 開，中文才不會變亂碼。
@@ -4337,6 +4358,7 @@ async function exportMyData(format, btn) {
     btn.disabled = true;
     try {
         const data = await apiFetch('/api/export');
+        delete data.user_id;
         const [body, type] = format === 'csv' ? [exportCsv(data), 'text/csv;charset=utf-8'] : [JSON.stringify(data, null, 2), 'application/json'];
         downloadFile(new Blob([body], { type }), `coffee-review-${todayLocalIso()}.${format}`);
         showToast('已匯出');
@@ -4361,15 +4383,21 @@ function exportRowMarkup() {
 
 // ─── View: record form (沖煮 / 品鑑) ─────────────────────────────────────────
 // 「再沖一次」與「記下這一杯」：帶入豆子與參數，評分與備註從空白開始。
-async function applyCuppingPrefill({ fromId, planId, seconds }) {
-    if (fromId) {
-        const r = await api.getRecord('cupping', fromId);
-        if (r) applyRecordToForm('cupping', { ...r, notes: null });
+// 資料在掛表單之前就讀好，套用時不用等：否則晚到的回應會蓋掉使用者已經打的字。
+async function loadCuppingPrefill({ fromId, planId, seconds }) {
+    const [record, plan] = await Promise.all([
+        fromId ? api.getRecord('cupping', fromId) : null,
+        planId ? findBrewPlan(planId) : null,
+    ]);
+    return { record, plan, seconds };
+}
+
+function applyCuppingPrefill({ record, plan, seconds }) {
+    if (record) {
+        applyRecordToForm('cupping', { ...record, notes: null });
         loadScoring(null);
     }
-    if (planId) {
-        const plan = await findBrewPlan(planId);
-        if (!plan) return;
+    if (plan) {
         setFormBrewPlan(brewPlanRecordFields(plan));
         const planned = planSummary(plan).endSeconds;
         // 記錄上的參數是計劃當下的值；這次實際不一樣的寫在備註（docs/adr/0004）。
@@ -4384,6 +4412,18 @@ async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = 
     if (renderAccessGate(root)) return;
     const isCurrent = captureRoute();
 
+    const wantsPrefill = !!(prefill?.fromId || prefill?.planId);
+    let prefillData = null;
+    if (wantsPrefill) {
+        root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+        const loading = loadCuppingPrefill(prefill).catch(e => {
+            if (isCurrent()) showFailureToast('帶入', e);
+            return null;
+        });
+        [prefillData] = await Promise.all([loading, refreshShopsCache()]);
+        if (!isCurrent()) return;
+    }
+
     // Mount the template
     const tpl = document.getElementById('tpl-form');
     root.innerHTML = '';
@@ -4396,7 +4436,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = 
     initAdjustmentWidget(mode);
     bindFormHandlers();
 
-    await refreshShopsCache();
+    if (!wantsPrefill) await refreshShopsCache();
     if (!isCurrent() || state.currentForm !== form) return;
     populateShopSelect(document.getElementById('f-shop'), mode === 'tasting');
     applyShopPrefill(prefillShopId);
@@ -4422,13 +4462,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = 
     } else {
         document.getElementById('f-save-label').textContent = '儲存';
         document.getElementById('f-delete').hidden = true;
-        if (prefill?.fromId || prefill?.planId) {
-            try {
-                await applyCuppingPrefill(prefill);
-            } catch (e) {
-                if (isCurrent()) showFailureToast('帶入', e);
-            }
-        }
+        if (prefillData) applyCuppingPrefill(prefillData);
     }
     if (isCurrent() && state.currentForm === form) guardFormLeave(form);
 }
