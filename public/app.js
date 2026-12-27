@@ -713,14 +713,24 @@ async function answerOffline(path, { method, fresh }, error) {
 
 // 網路回來：先確認身分，再重畫目前這頁。只有「正在顯示副本」的唯讀頁面才重畫，
 // 表單、計劃編輯、計時中的畫面都不動。
-async function onBackOnline() {
+// 好幾個請求可能同時成功，只跑一次；身分還沒確認到就先不重畫，下一個成功的請求會再試。
+let goingOnline = null;
+function onBackOnline() {
+    goingOnline ??= confirmOnline().finally(() => { goingOnline = null; });
+    return goingOnline;
+}
+
+async function confirmOnline() {
     if (!identityFromCopy && !document.getElementById('offline-bar')) return;
     showOfflineBar(null);
+    const before = currentUserId();
     await initAuth();
+    if (identityFromCopy) return;
+    scheduleOfflineRefresh();
+    if (currentUserId() !== before) return; // 換人時 setSessionUser 已經重畫過
     const { parts } = parseHash();
     const busy = state.currentForm || ['new', 'plans'].includes(parts[0]) || parts[2] === 'edit';
     if (!busy) renderRoute();
-    scheduleOfflineRefresh();
 }
 
 // ─── Google Places（經 Worker 代理） ─────────────────────────────────────────
@@ -4745,9 +4755,18 @@ function scheduleFormDraft() {
     draftTimer = setTimeout(saveFormDraft, 500);
 }
 
+// 「接著填」要套在全新的空白表單上：套在已經帶入別筆的表單，草稿裡空著的欄位會留下那一筆的值。
+let draftToRestore = null;
+
 function offerFormDraft(mode) {
     const draft = readFormDraft(mode);
+    const restore = draftToRestore === mode;
+    draftToRestore = null;
     if (!draft) return;
+    if (restore) {
+        applyRecordToForm(mode, draft.payload);
+        return;
+    }
     const at = new Date(draft.savedAt);
     const box = document.createElement('div');
     box.className = 'card draft-offer';
@@ -4764,8 +4783,13 @@ function offerFormDraft(mode) {
             if (!ok || !box.isConnected) return;
         }
         box.remove();
-        if (action === 'restore') applyRecordToForm(mode, draft.payload);
-        else clearFormDraft(mode);
+        if (action === 'restore') {
+            draftToRestore = mode;
+            formLeaveGuard = null; // 換掉現在的內容已經問過了
+            navigate(`/new/${mode}`);
+            return;
+        }
+        clearFormDraft(mode);
         scheduleFormDraft();
     });
     document.querySelector('.record-form').prepend(box);

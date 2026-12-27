@@ -65,6 +65,9 @@ test('還沒回答要不要接著填：打新的不會蓋掉舊的，要換掉�
     await page.getByRole('button', { name: '接著填' }).click();
     await page.getByRole('button', { name: '換掉' }).click();
     await expect(page.locator('#f-cupping-bean')).toHaveValue('舊的草稿');
+    // 「再沖」帶進來的產地不能留在草稿裡
+    await expect(page.locator('#f-origin')).toHaveValue('');
+    await expect(page.locator('.draft-offer')).toHaveCount(0);
 });
 
 test('店家清單還沒讀完就開始打字：離開一樣會問', async ({ page }) => {
