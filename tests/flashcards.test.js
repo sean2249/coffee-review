@@ -26,6 +26,8 @@ it('出題：到期的先（越早越前面），再補新的；還沒到期的�
     const picked = win.pickCards(cards(['a', 'b', 'c', 'd', 'e']), progress, 100, { limit: 4, random: () => 0 });
     expect(picked.map(c => c.id)).toEqual(['c', 'b', 'd', 'e']);
     expect(win.pickCards(cards(['a']), progress, 100)).toEqual([]);
+    expect(win.pickCards(cards(['z']), { z: {} }, 100).map(c => c.id)).toEqual(['z']); // 存壞的進度當沒看過
+    expect(win.daysUntilNextCard(cards(['a', 'b', 'x']), { a: { due: 109 }, b: { due: 103 } }, 100)).toBe(3);
 });
 
 it('詞彙卡：題目不重複，每張都有解釋和練習', () => {
@@ -42,6 +44,17 @@ it('自己的記錄：有風味才出題，杯測每一杯各一張', () => {
         { _type: 'session', id: 's1', cups: [{ id: 'k1', code: '1', bean_name: '杯豆', evaluations: flavor }] },
     ]);
     expect(out.map(c => [c.front, c.back, c.href])).toEqual([['豆', '茉莉', '#/cupping/c1'], ['杯豆', '茉莉', '#/session/s1']]);
+});
+
+it('記錄讀不到時說讀不到，不說「還沒有記錄」', async () => {
+    win.setSessionUser({ id: 'u1' });
+    win.apiFetch = async () => { throw new Error('boom'); };
+    win.console.error = () => {};
+    const root = doc.getElementById('app');
+    await win.viewFlashcards(root);
+    root.querySelector('[data-deck="records"]').click();
+    expect(root.textContent).toContain('讀不到記錄');
+    expect(root.textContent).not.toContain('還沒有記過');
 });
 
 it('翻面 → 自評 → 下一張；忘了的這一輪會再出現；進度存起來', () => {

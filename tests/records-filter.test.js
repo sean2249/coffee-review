@@ -11,6 +11,15 @@ beforeEach(async () => {
     ({ window: win } = await loadApp());
 });
 
+// vitest.config.ts 把這組測試固定在台灣時區：在 UTC 的 CI 上這種錯看不出來。
+it('台灣早上 8 點前存的，日期是當天，不是 UTC 的前一天', () => {
+    const r = { _type: 'cupping', created_at: '2026-10-31T23:30:00.000Z' }; // 台灣 11/1 07:30
+    expect(win.recordDateStr(r)).toBe('2026-11-01');
+    expect(win.fmtDate(r.created_at)).toBe('2026/11/01');
+    win.hydrateFilterFromQuery({ from: '2026-11-01', to: '2026-11-01' });
+    expect(win.applyAdvancedFilters([r])).toHaveLength(1);
+});
+
 describe('hydrateFilterFromQuery → syncFilterToHash', () => {
     it('parses every dimension out of the query object', () => {
         win.hydrateFilterFromQuery({
