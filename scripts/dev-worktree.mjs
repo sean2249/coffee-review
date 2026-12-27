@@ -87,7 +87,9 @@ if (busy) {
 }
 
 if (!process.argv.includes('--setup')) {
-    spawn('npx', wranglerArgs(port), { cwd: root, stdio: 'inherit' })
+    // 直接用 node 跑 wrangler：Windows 的 npx 是 npx.cmd，spawn 找不到。
+    const [, ...args] = wranglerArgs(port);
+    spawn(process.execPath, [path.join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args], { cwd: root, stdio: 'inherit' })
         .on('error', err => {
             console.error(`啟動 wrangler 失敗：${err.message}`);
             process.exit(1);
