@@ -3043,3 +3043,18 @@ a.brew-plan-ref .brew-plan-summary-name { color: var(--accent); flex: 1; }
 .taste-count { color: var(--text-muted); font-size: 0.8rem; text-align: right; }
 .export-actions { display: inline-flex; gap: 0.4rem; margin-left: auto; }
 .export-actions .btn { min-width: 3.6rem; min-height: 36px; }
+
+/* ───── 離線提示、附近的店家 ───────────────────────────────────────────── */
+.offline-bar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    margin-bottom: 0.75rem;
+    padding: 0.45rem 1rem;
+    background: var(--bg-muted);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    text-align: center;
+}
+.shop-picker-near { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 36px; margin-bottom: 0.6rem; }
+.shop-picker-distance { float: right; margin-left: 0.5rem; color: var(--text-secondary); font-size: 0.8rem; font-weight: 400; }

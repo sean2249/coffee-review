@@ -246,10 +246,29 @@ doesn't mislabel transient fetch failures as "已刪除店家". CoE selection li
 `coeState`; flavor-wheel selections in `wheelState` (keyed by container id —
 `wheelState.clear()` on each route transition).
 
+## Offline copy
+
+`saveOfflineCopy` (app.js, #148) stores `GET /api/export` in the Cache API (`coffee-offline`,
+separate from the service worker's caches, which only clean up `coffee-review-*`). When `fetch`
+rejects, `apiFetch` answers GETs from it through `offlineAnswer`, in the Worker's shapes, and shows
+`#offline-bar`; writes fail with a message.
+
+- **A screen that edits reads with `{ fresh: true }`**, which never uses the copy: saving from an
+  old copy would overwrite newer data on the server. A new edit screen must do the same.
+- Refreshed a few seconds after boot when over an hour old or marked stale (every write marks it
+  before it is sent), and after writes. Stored only when the export's `user_id` is this tab's user.
+- Deleted after 7 days without a refresh, on sign-out (all tabs), at the first refresh after
+  another user signs in, and when a request from the open app finds the session expired. A visit
+  that Access redirects before `app.js` runs does not delete it.
+- Before the user is known, only `/api/me` is answered (`identityFromCopy`); the first online
+  response re-checks the identity. `onBackOnline` redraws read-only pages only.
+- A new GET endpoint that a read-only page needs gets a branch in `offlineAnswer`.
+
 ## Google Places proxy
 
 **Google Places** is proxied through `/api/places/*`; the key is a Worker secret and
 never reaches the browser. The Worker flattens the REST shapes (`displayName: {text}` →
 string, `location: {latitude, longitude}` → `{lat, lng}`) so app.js's accessors are
-unchanged. It is behind `requireAccess` plus a per-user rate limit — it is the only path
+unchanged. With `near` (找附近的店, #154) the search ranks by distance; the browser rounds the
+coordinates to about 100 m first and asks for the position only when the button is pressed. It is behind `requireAccess` plus a per-user rate limit — it is the only path
 that spends real money.

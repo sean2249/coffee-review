@@ -15,7 +15,7 @@ for (const scheme of ['light', 'dark']) test(`${scheme}：各頁文字對比都�
     }));
     for (const hash of ['records', 'new', 'new/cupping', 'new/tasting', 'new/session', `cupping/${ids.cupping}`,
         `tasting/${ids.tasting}`, `session/${ids.session}`, `session/${ids.session}/edit`, 'shops', 'shops/e2e-shop',
-        'plans', 'plans/builtin-hoffmann-ultimate-v60', 'plans/new', 'stats', 'me']) {
+        'plans', 'plans/builtin-hoffmann-ultimate-v60', 'plans/new', 'plans/builtin-hoffmann-1-cup/brew', 'beans', 'cards', 'stats', 'me']) {
         await page.goto(`/#/${hash}`);
         await expect(page.locator('#app .bi-hourglass-split:not(.bp-node *)').filter({ visible: true })).toHaveCount(0);
         if (hash === 'new/cupping') await page.locator('.adjust-expand').nth(1).click();
