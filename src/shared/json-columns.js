@@ -28,30 +28,3 @@ export const JSON_OBJECT_COLS = {
     cupping_session_cups: RECORD_OBJECTS,
     shop_notes: ['ambience_axes', 'service_ratings'],
 };
-
-// timestamptz -> text 的欄位。遷移時一律正規化成 ISO-8601 UTC 帶毫秒與 Z：
-// app.js 用 localeCompare 排序 created_at，格式一混就排錯。
-export const TIMESTAMP_COLS = {
-    users: ['created_at'],
-    shops: ['created_at', 'updated_at', 'google_data_fetched_at'],
-    cupping_records: ['created_at'],
-    tasting_records: ['created_at'],
-    cupping_sessions: ['created_at'],
-    cupping_session_cups: ['created_at'],
-    shop_notes: ['created_at', 'updated_at'],
-    brew_plans: ['created_at', 'updated_at'],
-    tags: ['created_at'],
-};
-
-// 匯出與寫入的順序：FK 相依。
-export const TABLES = [
-    'users',
-    'shops',
-    'tags',
-    'cupping_records',
-    'tasting_records',
-    'cupping_sessions',
-    'cupping_session_cups',
-    'shop_notes',
-    'brew_plans',
-];

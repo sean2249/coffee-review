@@ -33,6 +33,7 @@
 .bi-chevron-down::before { content: "\f282"; }
 .bi-chevron-left::before { content: "\f284"; }
 .bi-chevron-right::before { content: "\f285"; }
+.bi-circle-half::before { content: "\f288"; }
 .bi-clipboard::before { content: "\f290"; }
 .bi-cloud-arrow-up::before { content: "\f297"; }
 .bi-cloud-haze2::before { content: "\f6f7"; }
@@ -55,11 +56,13 @@
 .bi-geo-alt::before { content: "\f3e8"; }
 .bi-geo-alt-fill::before { content: "\f3e7"; }
 .bi-grid-3x3-gap::before { content: "\f3f9"; }
+.bi-heart::before { content: "\f417"; }
 .bi-hourglass-split::before { content: "\f41f"; }
 .bi-inbox::before { content: "\f42d"; }
 .bi-info-circle::before { content: "\f431"; }
 .bi-journal-plus::before { content: "\f442"; }
 .bi-journal-text::before { content: "\f444"; }
+.bi-lightbulb::before { content: "\f46b"; }
 .bi-lock::before { content: "\f47b"; }
 .bi-music-note-beamed::before { content: "\f49e"; }
 .bi-pencil::before { content: "\f4cb"; }
@@ -75,7 +78,6 @@
 .bi-shop::before { content: "\f543"; }
 .bi-shuffle::before { content: "\f544"; }
 .bi-sliders::before { content: "\f56b"; }
-.bi-star::before { content: "\f588"; }
 .bi-tags::before { content: "\f5b2"; }
 .bi-thermometer-half::before { content: "\f5cd"; }
 .bi-trash::before { content: "\f5de"; }

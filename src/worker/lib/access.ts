@@ -73,7 +73,7 @@ export async function verifyAccessJwt(token: string, teamDomain: string, aud: st
   }
 }
 
-/** Email claim from an already-verified token, for the settings page. */
+/** Email claim from an already-verified token: the identity of every request (see auth.ts). */
 export function accessEmail(token: string): string | null {
   try {
     const p = token.split(".")[1];

@@ -59,6 +59,19 @@ describe('POST /api/places/search', () => {
         expect(JSON.parse(init.body as string)).toMatchObject({ textQuery: '某某咖啡', maxResultCount: 5 });
     });
 
+    it('帶位置：依距離排、以那個點為中心；位置不合法是 400，不打 Google', async () => {
+        const spy = stubGoogle({ places: [] });
+        expect((await post('/api/places/search', { query: '咖啡店', near: { lat: 25.05, lng: 121.5 } })).status).toBe(200);
+        expect(JSON.parse((spy.mock.calls[0] as [string, RequestInit])[1].body as string)).toMatchObject({
+            rankPreference: 'DISTANCE',
+            locationBias: { circle: { center: { latitude: 25.05, longitude: 121.5 }, radius: 2000 } },
+        });
+        for (const near of [{ lat: 'x', lng: 1 }, { lat: 91, lng: 1 }, {}, 'x']) {
+            expect((await post('/api/places/search', { query: '咖啡店', near })).status).toBe(400);
+        }
+        expect(spy).toHaveBeenCalledTimes(1);
+    });
+
     it('空的 query 是 400，且完全沒打 Google', async () => {
         const spy = stubGoogle({});
         expect((await post('/api/places/search', { query: '   ' })).status).toBe(400);

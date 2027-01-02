@@ -1,9 +1,11 @@
 import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import guardAfterAwait from './eslint-rules/guard-after-await.js';
 
 const localPlugin = {
     rules: {
+        'guard-after-await': guardAfterAwait,
         'require-capture-route': {
             meta: {
                 type: 'problem',
@@ -67,7 +69,7 @@ export default [
         },
     },
     {
-        files: ['public/app.js'],
+        files: ['public/app.js', 'public/theme.js'],
         languageOptions: {
             ecmaVersion: 'latest',
             sourceType: 'script',
@@ -84,6 +86,7 @@ export default [
                 varsIgnorePattern: '^_',
             }],
             'local/require-capture-route': 'error',
+            'local/guard-after-await': 'error',
         },
     },
     {
@@ -97,7 +100,7 @@ export default [
         },
     },
     {
-        files: ['eslint.config.js', 'vitest.config.ts', 'playwright.config.js', 'scripts/**/*.mjs'],
+        files: ['eslint.config.js', 'eslint-rules/**/*.js', 'vitest.config.ts', 'playwright.config.js', 'scripts/**/*.mjs'],
         languageOptions: {
             ecmaVersion: 'latest',
             sourceType: 'module',

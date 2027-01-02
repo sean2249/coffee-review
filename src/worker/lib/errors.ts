@@ -25,9 +25,8 @@ export function badRequest(message: string, code?: string): HTTPException {
     return new HTTPException(400, { message, cause: { code } });
 }
 
-// app.js 分支在 Postgres 的 SQLSTATE 上（新增店家撞 google_place_id 是 23505、
-// 刪除店家被記錄擋下是 23503）。D1 只給文字訊息，所以在這裡轉譯回同樣的碼，
-// 換取前端兩處 catch 完全不用改。
+// D1 只給文字訊息；轉成固定的碼給前端判斷。用 Postgres 的 SQLSTATE：
+// 23505 = 重複、23503 = 還有別的資料連著。
 export function d1ErrorCode(err: unknown): string | undefined {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("UNIQUE constraint failed")) return "23505";

@@ -1,12 +1,8 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from './auth';
 
-// Supabase 的 RLS 換成「Worker 在每個 query 上寫 and user_id = ?」之後，
-// 這裡是 auth.uid() 的唯一對應物：Access JWT 的 email -> users.id。
-// 既有資料的 user_id 是 Supabase 的 UUID，遷移腳本會把同一組 UUID 灌進 users，
-// 所以這個查詢對舊資料也對得上。
-//
-// 快取只活在單一 isolate 裡；email -> id 一旦建立就不會變，所以不需要失效機制。
+// 登入的 email → users.id。每張有擁有者的表都靠這個 id 隔離。
+// 快取只活在單一 isolate 裡；email → id 建立後不會變，所以不需要失效機制。
 const cache = new Map<string, string>();
 
 export async function resolveUserId(db: D1Database, email: string): Promise<string> {

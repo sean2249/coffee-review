@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-Hant-TW">
 
 <head>
     <meta charset="UTF-8">
@@ -15,6 +15,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
 
+    <script src="theme.js"></script>
     <!-- Bootstrap 與圖示放在 vendor/（npm run vendor 產生），不連外部 CDN -->
     <link rel="preload" href="vendor/icons.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="vendor/bootstrap.min.css">
@@ -23,23 +24,27 @@
 </head>
 
 <body>
-    <main id="app" class="container"></main>
+    <!-- 每次換頁由 announceRoute 更新並取得焦點，螢幕閱讀器才知道到了哪一頁 -->
+    <main>
+        <h1 id="page-title" class="visually-hidden" tabindex="-1">咖啡記錄</h1>
+        <div id="app" class="container"></div>
+    </main>
 
     <nav class="tabbar" aria-label="主功能">
         <a class="tabbar-btn" data-route="/records" href="#/records">
-            <span class="tabbar-btn-pill"><i class="bi bi-collection"></i><span>記錄</span></span>
+            <span class="tabbar-btn-pill"><i class="bi bi-collection" aria-hidden="true"></i><span>記錄</span></span>
         </a>
         <a class="tabbar-btn" data-route="/plans" href="#/plans">
-            <span class="tabbar-btn-pill"><i class="bi bi-droplet"></i><span>沖煮計劃</span></span>
+            <span class="tabbar-btn-pill"><i class="bi bi-droplet" aria-hidden="true"></i><span>沖煮計劃</span></span>
         </a>
         <a class="tabbar-btn tabbar-btn-new" data-route="/new" href="#/new">
-            <span class="tabbar-btn-pill"><i class="bi bi-plus-lg"></i><span>新增</span></span>
+            <span class="tabbar-btn-pill"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>新增</span></span>
         </a>
         <a class="tabbar-btn" data-route="/shops" href="#/shops">
-            <span class="tabbar-btn-pill"><i class="bi bi-shop"></i><span>店家</span></span>
+            <span class="tabbar-btn-pill"><i class="bi bi-shop" aria-hidden="true"></i><span>店家</span></span>
         </a>
         <a class="tabbar-btn tabbar-btn-account" data-route="/me" href="#/me">
-            <span class="tabbar-btn-pill"><i class="bi bi-gear"></i><span>設定</span></span>
+            <span class="tabbar-btn-pill"><i class="bi bi-gear" aria-hidden="true"></i><span>設定</span></span>
         </a>
     </nav>
 
@@ -50,7 +55,7 @@
             <!-- Shop selector (shared) -->
             <div class="card">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-shop"></i>店家</h3>
+                    <h2 class="card-title"><i class="bi bi-shop" aria-hidden="true"></i>店家</h2>
                     <div class="mb-2">
                         <label for="f-shop-trigger" class="form-label">
                             <span data-mode-text="cupping">豆源（店家）</span>
@@ -59,7 +64,7 @@
                         <div class="shop-picker">
                             <button type="button" class="form-select shop-picker-trigger" id="f-shop-trigger" aria-haspopup="dialog">
                                 <span class="shop-picker-label is-placeholder">— 請選擇 —</span>
-                                <i class="bi bi-chevron-down shop-picker-caret"></i>
+                                <i class="bi bi-chevron-down shop-picker-caret" aria-hidden="true"></i>
                             </button>
                             <input type="hidden" id="f-shop">
                         </div>
@@ -76,10 +81,10 @@
                             id="form-shop-note-toggle"
                             data-collapse-toggle="formShopNote"
                             aria-expanded="false" aria-controls="formShopNote">
-                        <i class="bi bi-emoji-smile"></i>
+                        <i class="bi bi-emoji-smile" aria-hidden="true"></i>
                         <span>我的店家筆記</span>
                         <span class="shop-note-status" id="form-shop-note-status"></span>
-                        <i class="bi bi-chevron-down card-toggle-chevron"></i>
+                        <i class="bi bi-chevron-down card-toggle-chevron" aria-hidden="true"></i>
                     </button>
                     <div id="formShopNote" class="collapse">
                         <div class="pt-2">
@@ -97,7 +102,7 @@
             <!-- Cupping-only: bean info + brewing params -->
             <div class="card" data-mode-only="cupping">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-info-circle"></i>咖啡資訊</h3>
+                    <h2 class="card-title"><i class="bi bi-info-circle" aria-hidden="true"></i>咖啡資訊</h2>
                     <div class="row g-2">
                         <div class="col-12">
                             <label class="form-label">豆子類型 *</label>
@@ -105,17 +110,17 @@
                                  role="group" aria-label="豆子類型">
                                 <button type="button" class="bean-type-chip"
                                         data-bean-type="single" aria-pressed="false">
-                                    <i class="bi bi-droplet"></i>單品
+                                    <i class="bi bi-droplet" aria-hidden="true"></i>單品
                                 </button>
                                 <button type="button" class="bean-type-chip"
                                         data-bean-type="blend" aria-pressed="false">
-                                    <i class="bi bi-collection"></i>配方豆
+                                    <i class="bi bi-collection" aria-hidden="true"></i>配方豆
                                 </button>
                             </div>
                         </div>
                         <div class="col-12" data-import-bean="cupping" hidden>
                             <label for="f-import-bean-cupping" class="form-label">
-                                <i class="bi bi-arrow-down-square"></i>從此咖啡廳已記錄的豆子帶入
+                                <i class="bi bi-arrow-down-square" aria-hidden="true"></i>從此咖啡廳已記錄的豆子帶入
                             </label>
                             <select class="form-select" id="f-import-bean-cupping">
                                 <option value="">— 不帶入 —</option>
@@ -185,9 +190,9 @@
                             class="card-title card-title-collapsible collapsed"
                             data-collapse-toggle="brewingParams"
                             aria-expanded="false" aria-controls="brewingParams">
-                        <i class="bi bi-sliders"></i>
+                        <i class="bi bi-sliders" aria-hidden="true"></i>
                         <span>沖煮參數</span>
-                        <i class="bi bi-chevron-down card-toggle-chevron"></i>
+                        <i class="bi bi-chevron-down card-toggle-chevron" aria-hidden="true"></i>
                     </button>
                     <div id="brewingParams" class="collapse">
                         <!-- 所依計劃（#147，docs/adr/0004）：選了計劃就只顯示摘要，存檔時抄計劃的參數。 -->
@@ -196,7 +201,7 @@
                             <div class="col-12">
                                 <button type="button" class="btn btn-outline-primary w-100 brew-plan-open"
                                         id="f-brew-plan-open">
-                                    <i class="bi bi-droplet"></i>依計劃沖
+                                    <i class="bi bi-droplet" aria-hidden="true"></i>依計劃沖
                                 </button>
                             </div>
                             <div class="col-12">
@@ -204,11 +209,11 @@
                                 <div class="brewing-method-chip-row" role="group" aria-label="沖煮方法">
                                     <button type="button" class="brewing-method-chip"
                                             data-method="耳掛包" aria-pressed="false">
-                                        <i class="bi bi-bag"></i>耳掛包
+                                        <i class="bi bi-bag" aria-hidden="true"></i>耳掛包
                                     </button>
                                     <button type="button" class="brewing-method-chip"
                                             data-method="手沖" aria-pressed="false">
-                                        <i class="bi bi-cup-hot"></i>手沖
+                                        <i class="bi bi-cup-hot" aria-hidden="true"></i>手沖
                                     </button>
                                 </div>
                                 <input type="text" class="form-control mt-2" id="f-method"
@@ -223,7 +228,7 @@
             <!-- Tasting-only: visit details -->
             <div class="card" data-mode-only="tasting">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-journal-text"></i>品鑑資訊</h3>
+                    <h2 class="card-title"><i class="bi bi-journal-text" aria-hidden="true"></i>品鑑資訊</h2>
                     <div class="row g-2">
                         <div class="col-md-4 col-6">
                             <label for="f-visit_date" class="form-label">日期</label>
@@ -247,17 +252,17 @@
                                  role="group" aria-label="豆子類型">
                                 <button type="button" class="bean-type-chip"
                                         data-bean-type="single" aria-pressed="false">
-                                    <i class="bi bi-droplet"></i>單品
+                                    <i class="bi bi-droplet" aria-hidden="true"></i>單品
                                 </button>
                                 <button type="button" class="bean-type-chip"
                                         data-bean-type="blend" aria-pressed="false">
-                                    <i class="bi bi-collection"></i>配方豆
+                                    <i class="bi bi-collection" aria-hidden="true"></i>配方豆
                                 </button>
                             </div>
                         </div>
                         <div class="col-12" data-import-bean="tasting" hidden>
                             <label for="f-import-bean-tasting" class="form-label">
-                                <i class="bi bi-arrow-down-square"></i>從此咖啡廳已記錄的豆子帶入
+                                <i class="bi bi-arrow-down-square" aria-hidden="true"></i>從此咖啡廳已記錄的豆子帶入
                             </label>
                             <select class="form-select" id="f-import-bean-tasting">
                                 <option value="">— 不帶入 —</option>
@@ -278,12 +283,12 @@
                 <aside class="score-panel">
                     <div class="score-bar" id="scoreBar" role="status" aria-live="polite"></div>
                     <button type="submit" class="btn btn-info score-panel-save">
-                        <i class="bi bi-cloud-arrow-up me-1"></i>儲存
+                        <i class="bi bi-cloud-arrow-up me-1" aria-hidden="true"></i>儲存
                     </button>
                 </aside>
                 <div class="card adjust-card">
                     <div class="card-body">
-                        <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                        <h2 class="card-title"><i class="bi bi-bookmark-star-fill" aria-hidden="true"></i>評分</h2>
                         <div class="adjust-list" id="adjustList"></div>
                         <p class="adjust-credit">計分方式參考 CFGC:2026.01（台灣咖啡研究室，CC BY-SA 4.0）</p>
                     </div>
@@ -292,11 +297,11 @@
 
             <div class="card">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-pencil"></i>備註</h3>
+                    <h2 class="card-title"><i class="bi bi-pencil" aria-hidden="true"></i>備註</h2>
                     <div class="notes-slot" data-notes-slot="f-notes">
                         <button type="button" class="notes-toggle" data-notes-target="f-notes"
                                 aria-controls="f-notes-body" aria-expanded="false">
-                            <i class="bi bi-plus-circle"></i> 加上最終備註
+                            <i class="bi bi-plus-circle" aria-hidden="true"></i> 加上最終備註
                         </button>
                         <div id="f-notes-body" class="notes-body" hidden>
                             <label for="f-notes" class="form-label">最終備註</label>
@@ -315,10 +320,10 @@
             <!-- Action buttons -->
             <div class="action-bar record-action-bar">
                 <button type="button" class="btn btn-outline-danger" id="f-delete" hidden>
-                    <i class="bi bi-trash me-1"></i>刪除
+                    <i class="bi bi-trash me-1" aria-hidden="true"></i>刪除
                 </button>
                 <button type="submit" class="btn btn-info" id="f-save">
-                    <i class="bi bi-cloud-arrow-up me-1"></i><span id="f-save-label">儲存</span>
+                    <i class="bi bi-cloud-arrow-up me-1" aria-hidden="true"></i><span id="f-save-label">儲存</span>
                 </button>
             </div>
         </form>
@@ -348,7 +353,7 @@
             <div class="card session-info-card" data-session-stage="setup reveal">
                 <button type="button" class="collapse-toggle" id="session-info-toggle"
                         aria-expanded="false" aria-controls="session-info-body" data-session-stage="reveal">
-                    <i class="bi bi-chevron-right collapse-caret"></i>
+                    <i class="bi bi-chevron-right collapse-caret" aria-hidden="true"></i>
                     <span id="session-info-summary"></span>
                 </button>
                 <div class="card-body" id="session-info-body">
@@ -385,7 +390,7 @@
                             <div class="cup-grid-head">
                                 <label class="form-label mb-0">編號</label>
                                 <button type="button" class="btn btn-link btn-sm" id="cup-code-random">
-                                    <i class="bi bi-shuffle me-1"></i>隨機產生
+                                    <i class="bi bi-shuffle me-1" aria-hidden="true"></i>隨機產生
                                 </button>
                             </div>
                             <div class="cup-grid" id="cup-grid"></div>
@@ -405,7 +410,7 @@
                                 <div class="shop-picker">
                                     <button type="button" class="form-select shop-picker-trigger" id="f-shop-trigger" aria-haspopup="dialog">
                                         <span class="shop-picker-label is-placeholder">— 不指定 —</span>
-                                        <i class="bi bi-chevron-down shop-picker-caret"></i>
+                                        <i class="bi bi-chevron-down shop-picker-caret" aria-hidden="true"></i>
                                     </button>
                                     <input type="hidden" id="f-shop">
                                 </div>
@@ -422,11 +427,11 @@
                                      role="group" aria-label="豆子類型">
                                     <button type="button" class="bean-type-chip"
                                             data-bean-type="single" aria-pressed="false">
-                                        <i class="bi bi-droplet"></i>單品
+                                        <i class="bi bi-droplet" aria-hidden="true"></i>單品
                                     </button>
                                     <button type="button" class="bean-type-chip"
                                             data-bean-type="blend" aria-pressed="false">
-                                        <i class="bi bi-collection"></i>配方豆
+                                        <i class="bi bi-collection" aria-hidden="true"></i>配方豆
                                     </button>
                                 </div>
                             </div>
@@ -480,7 +485,7 @@
                     <div class="cup-score-section">
                         <button type="button" class="collapse-toggle" id="cup-score-toggle"
                                 aria-expanded="false" aria-controls="cup-score-body" data-session-stage="reveal">
-                            <i class="bi bi-chevron-right collapse-caret"></i>
+                            <i class="bi bi-chevron-right collapse-caret" aria-hidden="true"></i>
                             <span id="cup-score-summary"></span>
                         </button>
                         <div id="cup-score-body">
@@ -492,7 +497,7 @@
                                 </aside>
                                 <div class="card adjust-card">
                                     <div class="card-body">
-                                        <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                                        <h2 class="card-title"><i class="bi bi-bookmark-star-fill" aria-hidden="true"></i>評分</h2>
                                         <div class="adjust-legacy" id="adjustLegacy" hidden>
                                             <span id="adjustLegacyText"></span>
                                             <button type="button" class="btn btn-outline-secondary btn-sm" id="f-adjust-reset">重新評分</button>
@@ -505,7 +510,7 @@
 
                             <div class="card">
                                 <div class="card-body">
-                                    <h3 class="card-title"><i class="bi bi-exclamation-diamond"></i>瑕疵與備註</h3>
+                                    <h2 class="card-title"><i class="bi bi-exclamation-diamond" aria-hidden="true"></i>瑕疵與備註</h2>
                                     <div id="cupDefectsSection"></div>
                                 </div>
                             </div>
@@ -517,7 +522,7 @@
             <!-- ② ③ 都要能刪：評分到一半放棄的場次，不必先按完成評分才刪得掉 -->
             <div class="session-delete-row" data-session-stage="scoring reveal">
                 <button type="button" class="btn btn-link btn-sm text-danger px-0" id="f-delete" hidden>
-                    <i class="bi bi-trash me-1"></i>刪除整場
+                    <i class="bi bi-trash me-1" aria-hidden="true"></i>刪除整場
                 </button>
             </div>
         </form>

@@ -12,6 +12,13 @@
      #/new/session         new 杯測場次
      #/shops               shop list / management（含搜尋）
      #/shops/<id>          shop detail + linked records
+     #/cards               風味練習（閃卡）
+     #/compare/<a>/<b>     比較兩筆，<a> = cupping-<id> 或 tasting-<id>
+     #/beans[/<豆名>]       我的豆子：同一支豆的所有記錄
+     #/plans[/<id>[/edit]] 沖煮計劃；#/plans/new[?from=<id>] 新增或複製
+     #/plans/<id>/brew     照著計劃沖（計時）
+     #/me                  設定
+     #/stats               我的數據
    ========================================================================== */
 
 // ─── Tier definitions ────────────────────────────────────────────────────────
@@ -300,7 +307,7 @@ const state = {
     suggest: { origins: [], processes: [], methods: [], beans: [], items: [] },
     suggestLoaded: false,
     suggestGen: 0,      // 每次失效 +1；請求期間被失效就不把 suggestLoaded 設回 true
-    user: null,         // 目前登入者（Supabase session user）或 null
+    user: null,         // { id, email }（/api/me），還不知道是誰時是 null
 };
 
 const COMMON_COUNTRIES = [
@@ -493,38 +500,53 @@ function warmBoot() {
     }
 }
 
-async function apiFetch(path, { method = 'GET', body, keepalive = false } = {}) {
+// fresh：一定要伺服器的現況（編輯用），離線時不拿副本頂替。
+async function apiFetch(path, { method = 'GET', body, keepalive = false, fresh = false } = {}) {
     if (method === 'GET' && bootRequests.has(path)) {
         const early = bootRequests.get(path);
         bootRequests.delete(path);
-        return early;
+        // 提早送的那次失敗就照正常流程再來一次（離線時，那次還不知道是誰，不能用副本）。
+        return early.catch(() => apiFetch(path, { fresh }));
     }
     const hasBody = body !== undefined;
-    const res = await fetch(path, {
-        method,
-        headers: hasBody
-            ? { accept: 'application/json', 'content-type': 'application/json' }
-            : { accept: 'application/json' },
-        body: hasBody ? JSON.stringify(body) : undefined,
-        credentials: 'same-origin',   // 帶上 Cloudflare Access 的 CF_Authorization cookie
-        keepalive,                    // app 切到背景時的暫存：頁面被收起也要送完
-        // Access 的 session 過期時 /api/* 會 302 到 team domain。預設的 follow 會讓
-        // fetch 跟過去，然後因為跨來源沒有 CORS 標頭而 reject 成 TypeError —— 那樣
-        // 就偵測不到「該重新登入了」。manual 讓它回一個 type 'opaqueredirect' 的空
-        // 回應，判斷得出來。/api/* 自己從不重導，所以不會誤擋正常回應。
-        redirect: 'manual',
-    });
-    // 需要重新登入：重新載入整頁，讓瀏覽器走完 Access 的流程 —— 這取代了原本的
-    // token refresh。403 是 Access 的「你不在 allow-list」頁，同樣只能重走一次。
+    if (method !== 'GET') { // 送出前就標：回應遺失時可能其實寫進去了
+        offlineWrites += 1;
+        setOfflineStale(true);
+    }
+    let res;
+    try {
+        res = await fetch(path, {
+            method,
+            headers: hasBody
+                ? { accept: 'application/json', 'content-type': 'application/json' }
+                : { accept: 'application/json' },
+            body: hasBody ? JSON.stringify(body) : undefined,
+            credentials: 'same-origin',   // 帶上 Cloudflare Access 的 CF_Authorization cookie
+            keepalive,                    // app 切到背景時的暫存：頁面被收起也要送完
+            // Access 的 session 過期時 /api/* 會 302 到 team domain。預設的 follow 會讓
+            // fetch 跟過去，然後因為跨來源沒有 CORS 標頭而 reject 成 TypeError —— 那樣
+            // 就偵測不到「該重新登入了」。manual 讓它回一個 type 'opaqueredirect' 的空
+            // 回應，判斷得出來。/api/* 自己從不重導，所以不會誤擋正常回應。
+            redirect: 'manual',
+        });
+    } catch (e) {
+        return answerOffline(path, { method, fresh }, e);
+    }
+    if (path === '/api/me') identityFromCopy = false;
+    if (!identityFromCopy) showOfflineBar(null);
+    if (method !== 'GET') scheduleOfflineRefresh();
+    if (identityFromCopy && path !== '/api/me') onBackOnline();
+    // 需要重新登入：重新載入整頁，讓瀏覽器走完 Access 的流程。403 是 Access 的「你不在
+    // allow-list」頁，同樣只能重走一次。
     if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
+        await clearOfflineCopy(); // 登入過期：重新登入後會再存一份
         if (shouldReloadForAuth()) window.location.reload();
         throw new Error('session_expired');
     }
     if (res.status === 204) return null;
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
-        // code 是 Worker 把 D1 的 constraint 錯誤轉譯回來的 Postgres SQLSTATE
-        // （23505 / 23503），所以呼叫端既有的判斷完全不用改。
+        // code：23505 = 重複（unique）、23503 = 還有別的資料連著（foreign key）。
         throw Object.assign(new Error(payload.error || res.statusText), {
             code: payload.code,
             status: res.status,
@@ -535,16 +557,197 @@ async function apiFetch(path, { method = 'GET', body, keepalive = false } = {}) 
 
 const enc = encodeURIComponent;
 
+// ─── 離線副本（#148） ────────────────────────────────────────────────────────
+// 有網路時存一份自己的全部資料（GET /api/export）在這台裝置；斷線時唯讀頁面從這份回答。
+// 會編輯的畫面不准用（apiFetch 的 fresh）：拿舊副本去改，連上後存檔會蓋掉伺服器上較新的內容。
+// 登出、換人、登入過期都會刪掉；超過 OFFLINE_KEEP_MS 沒更新就不再使用。
+const OFFLINE_CACHE = 'coffee-offline';
+const OFFLINE_KEY = '/offline-copy';
+const OFFLINE_REFRESH_MS = 60 * 60 * 1000;
+const OFFLINE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+// 有寫入還沒反映到副本。放 localStorage：存檔後馬上關掉 app，下次開也知道要更新。
+const OFFLINE_STALE_KEY = 'coffee-review:offline-stale';
+
+let offlineWrites = 0;          // 寫入次數；更新途中又有寫入，就還是舊的
+let offlineTimer = null;
+let offlineSaving = null;
+let identityFromCopy = false;   // 目前的身分是從副本來的，還沒向伺服器確認
+
+function setOfflineStale(stale) {
+    try {
+        if (stale) localStorage.setItem(OFFLINE_STALE_KEY, '1');
+        else localStorage.removeItem(OFFLINE_STALE_KEY);
+    } catch { /* 存不了：最慢一小時後照樣更新 */ }
+}
+
+function isOfflineStale() {
+    try {
+        return localStorage.getItem(OFFLINE_STALE_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+async function readOfflineCopy() {
+    try {
+        const res = await caches.match(OFFLINE_KEY, { cacheName: OFFLINE_CACHE });
+        const copy = res ? await res.json() : null;
+        if (copy && Date.now() - copy.savedAt >= OFFLINE_KEEP_MS) {
+            await clearOfflineCopy();
+            return null;
+        }
+        return copy;
+    } catch {
+        return null; // 沒有 Cache API 或被封鎖：就是沒有離線副本
+    }
+}
+
+async function clearOfflineCopy() {
+    try {
+        await caches.delete(OFFLINE_CACHE);
+    } catch { /* 沒有 Cache API 就沒有東西要刪 */ }
+}
+
+// 連續存檔（例如杯測暫存）只在停下來之後更新一次。
+function scheduleOfflineRefresh(ms = 5000) {
+    clearTimeout(offlineTimer);
+    offlineTimer = setTimeout(refreshOfflineCopy, ms);
+}
+
+function refreshOfflineCopy() {
+    offlineSaving ??= saveOfflineCopy().finally(() => { offlineSaving = null; });
+    return offlineSaving;
+}
+
+async function saveOfflineCopy() {
+    const user = state.user;
+    if (!user || identityFromCopy || !('caches' in window)) return;
+    const old = await readOfflineCopy();
+    if (old && old.user.id !== user.id) await clearOfflineCopy();
+    else if (old && !isOfflineStale() && Date.now() - old.savedAt < OFFLINE_REFRESH_MS) return;
+    const writes = offlineWrites;
+    try {
+        const data = await apiFetch('/api/export', { fresh: true });
+        // 這個分頁以為的人和伺服器認得的人不同（別的分頁換人登入了）：不能存成他的。
+        if (data.user_id !== user.id || currentUserId() !== user.id) return;
+        const body = JSON.stringify({ user, savedAt: Date.now(), data });
+        await (await caches.open(OFFLINE_CACHE)).put(OFFLINE_KEY, new Response(body, { headers: { 'content-type': 'application/json' } }));
+        // 存的時候剛好登出：這個分頁或別的分頁刪過了，不能又留一份。
+        if (currentUserId() !== user.id) await clearOfflineCopy();
+        else if (writes === offlineWrites) setOfflineStale(false);
+    } catch (e) {
+        console.warn('離線副本沒有更新：', e);
+    }
+}
+
+// 別的分頁登出時，這個分頁也停手（它手上可能正有一份要寫回去）。
+const signOutChannel = 'BroadcastChannel' in window ? new BroadcastChannel('coffee-review:sign-out') : null;
+signOutChannel?.addEventListener('message', async () => {
+    clearTimeout(offlineTimer);
+    state.user = null;
+    ['cupping', 'tasting'].forEach(clearFormDraft);
+    await offlineSaving;
+    await clearOfflineCopy();
+});
+
+// 用副本回答一個 GET，形狀和 Worker 一樣；答不出來回 undefined。
+function offlineAnswer(copy, path) {
+    const { data, user } = copy;
+    const url = new URL(path, location.origin);
+    const [, , kind, a, b] = url.pathname.split('/').map(decodeURIComponent);
+    const byId = (rows, id) => rows.find(r => r.id === id) || null;
+    const withCups = s => ({ ...s, cups: data.cupping_session_cups.filter(c => c.session_id === s.id).sort((x, y) => x.position - y.position) });
+    if (kind === 'me') return { user_id: user.id, email: user.email, placesEnabled: false };
+    if (kind === 'shops' && !a) return data.shops;
+    if (kind === 'shops' && b === 'note') return data.shop_notes.find(n => n.shop_id === a) || null;
+    if (kind === 'shops' && b === 'beans') return data.cupping_records.filter(r => r.shop_id === a);
+    if (kind === 'shops' && !b) return byId(data.shops, a);
+    if (kind === 'brew-plans') {
+        return a ? byId(data.brew_plans, a) : [...data.brew_plans].sort((x, y) => String(y.updated_at || '').localeCompare(String(x.updated_at || '')));
+    }
+    if (kind === 'sessions' && a) {
+        const s = byId(data.cupping_sessions, a);
+        return s && withCups(s);
+    }
+    if (kind !== 'records') return undefined;
+    if (a) return byId(a === 'tasting' ? data.tasting_records : data.cupping_records, b);
+    const type = url.searchParams.get('type') || 'all';
+    const shop = url.searchParams.get('shop');
+    const tag = (rows, _type) => (type === 'all' || type === _type ? rows.map(r => ({ ...r, _type })) : []);
+    const atShop = r => !shop || r.shop_id === shop;
+    return [
+        ...tag(data.cupping_records.filter(atShop), 'cupping'),
+        ...tag(data.tasting_records.filter(atShop), 'tasting'),
+        ...tag(data.cupping_sessions.map(withCups)
+            .map(s => ({ ...s, cups: s.cups.filter(atShop) })).filter(s => !shop || s.cups.length), 'session'),
+    ].sort((x, y) => String(y.created_at || '').localeCompare(String(x.created_at || '')));
+}
+
+function showOfflineBar(savedAt) {
+    let bar = document.getElementById('offline-bar');
+    if (!savedAt) {
+        bar?.remove();
+        return;
+    }
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'offline-bar';
+        bar.className = 'offline-bar';
+        bar.setAttribute('role', 'status');
+        document.body.prepend(bar);
+    }
+    const at = new Date(savedAt);
+    bar.textContent = `目前離線，只能查看。資料是 ${fmtDate(at.toISOString())} ${formatClockTime(at)} 存的。`;
+}
+
+// 連不上時：唯讀頁面的 GET 用副本回答；其他的說清楚原因，畫面上的內容還在，連上再試即可。
+async function answerOffline(path, { method, fresh }, error) {
+    if (method !== 'GET' || fresh) throw Object.assign(error, { userMessage: '目前離線，連上網路後再試一次' });
+    const copy = await readOfflineCopy();
+    // 身分還沒確定時只回答「我是誰」；其他請求要等身分確定而且是同一個人。
+    const allowed = copy && (path === '/api/me' ? !state.user : state.user?.id === copy.user.id);
+    const answer = allowed ? offlineAnswer(copy, path) : undefined;
+    if (answer === undefined) throw error;
+    if (path === '/api/me') identityFromCopy = true;
+    showOfflineBar(copy.savedAt);
+    return answer;
+}
+
+// 網路回來：先確認身分，再重畫目前這頁。只有「正在顯示副本」的唯讀頁面才重畫，
+// 表單、計劃編輯、計時中的畫面都不動。
+// 好幾個請求可能同時成功，只跑一次；身分還沒確認到就先不重畫，下一個成功的請求會再試。
+let goingOnline = null;
+function onBackOnline() {
+    goingOnline ??= confirmOnline().finally(() => { goingOnline = null; });
+    return goingOnline;
+}
+
+async function confirmOnline() {
+    if (!identityFromCopy && !document.getElementById('offline-bar')) return;
+    showOfflineBar(null);
+    const before = currentUserId();
+    await initAuth();
+    if (identityFromCopy) return;
+    scheduleOfflineRefresh();
+    if (currentUserId() !== before) return; // 換人時 setSessionUser 已經重畫過
+    const { parts } = parseHash();
+    const busy = state.currentForm || ['new', 'plans'].includes(parts[0]) || parts[2] === 'edit';
+    // eslint-disable-next-line local/guard-after-await -- 就是要重畫「現在」這一頁，busy 已排除會丟內容的頁面
+    if (!busy) renderRoute();
+}
+
 // ─── Google Places（經 Worker 代理） ─────────────────────────────────────────
-// API key 留在 Worker，不再送進瀏覽器。Worker 會把 REST 的 displayName 與
-// location 攤平成舊 JS SDK 的形狀，所以呼叫端的取值路徑一行都不用改。
+// API key 只在 Worker。回來的地點已經攤平：displayName 是字串、location 是 { lat, lng }。
 let placesEnabled = false;
 function isGoogleMapsReady() {
     return placesEnabled;
 }
 
-async function placesSearchText(query) {
-    const res = await apiFetch('/api/places/search', { method: 'POST', body: { query } });
+// near：有位置時優先找附近的。只給到小數第 3 位（約 100 公尺）。
+async function placesSearchText(query, near = null) {
+    const round = n => Math.round(n * 1000) / 1000;
+    const body = near ? { query, near: { lat: round(near.lat), lng: round(near.lng) } } : { query };
+    const res = await apiFetch('/api/places/search', { method: 'POST', body });
     return res?.places || [];
 }
 
@@ -553,14 +756,13 @@ function placesDetails(placeId) {
 }
 
 // ─── API layer ───────────────────────────────────────────────────────────────
-// 擁有者（user_id / created_by）一律由 Worker 從 Access 的身分蓋上，前端不再送，
-// 送了也會被白名單濾掉 —— RLS 消失之後，這就是「不信任 client」的落實方式。
+// 擁有者（user_id / created_by）由 Worker 從登入身分蓋上；前端送了也會被白名單濾掉。
 const api = {
     listShops() {
         return apiFetch('/api/shops');
     },
 
-    // 找不到時回 null（Worker 回 200 null，對應原本的 .maybeSingle()）。
+    // 找不到時是 null（Worker 回 200 null）。
     getShop(id) {
         return apiFetch(`/api/shops/${enc(id)}`);
     },
@@ -577,15 +779,16 @@ const api = {
         return apiFetch(`/api/shops/${enc(id)}`, { method: 'DELETE' });
     },
 
-    // withEvaluations：多拉 evaluations / observation（體積大），場次內嵌的杯也一起。
-    // 只有店家頁的常見風味需要；記錄列表、店家列表不必為了用不到的欄位多下載。
+    // withEvaluations：多拉 evaluations / observation（體積大），場次內嵌的杯也一起。算風味才需要。
     // withSearch：記錄列表有搜尋字時才帶，多拉全文搜尋要比對的文字欄位（隱含 withEvaluations）。
-    // 三種類型的合併與排序都在 Worker 做。
+    // withBrew：多拉豆子資訊與沖煮參數（我的豆子、口味偏好）。
     // shopId：只要連到這家店的（場次只帶連到這家店的杯）。
-    listRecords({ type = 'all', withEvaluations = false, withSearch = false, shopId = null } = {}) {
+    // 三種類型的合併與排序都在 Worker 做。
+    listRecords({ type = 'all', withEvaluations = false, withSearch = false, withBrew = false, shopId = null } = {}) {
         const qs = new URLSearchParams({ type });
         if (withEvaluations) qs.set('withEvaluations', '1');
         if (withSearch) qs.set('withSearch', '1');
+        if (withBrew) qs.set('withBrew', '1');
         if (shopId) qs.set('shop', shopId);
         return apiFetch(`/api/records?${qs}`);
     },
@@ -607,13 +810,12 @@ const api = {
     },
 
     // 杯測場次：場次 + 內嵌的杯（Worker 已依 position 排好）。
-    getSession(id) {
-        return apiFetch(`/api/sessions/${enc(id)}`);
+    getSession(id, { fresh } = {}) {
+        return apiFetch(`/api/sessions/${enc(id)}`, { fresh });
     },
 
-    // 新增與編輯共用。場次與杯的 id 都由前端產生，整個請求是可重送的：任何一步
-    // 失敗（含「寫入成功但回應遺失」），按儲存重試即可收斂。cups 至少一杯。
-    // Worker 端是一個交易，所以失敗不會留下半截場次（舊版的 isNew 補償因此消失）。
+    // 新增與編輯共用。場次與杯的 id 都由前端產生，Worker 端是一個交易：失敗（含「寫入成功但
+    // 回應遺失」）不會留下半截場次，按儲存重送即可。cups 至少一杯。
     saveSession(id, session, cups, { keepalive } = {}) {
         return apiFetch(`/api/sessions/${enc(id)}`, { method: 'PUT', body: { session, cups }, keepalive });
     },
@@ -623,8 +825,8 @@ const api = {
     },
 
     // 店家筆記：每人每店最多一筆，擁有者由 Worker 決定。
-    getShopNote(shopId) {
-        return apiFetch(`/api/shops/${enc(shopId)}/note`);
+    getShopNote(shopId, { fresh } = {}) {
+        return apiFetch(`/api/shops/${enc(shopId)}/note`, { fresh });
     },
 
     upsertShopNote(shopId, payload) {
@@ -636,8 +838,8 @@ const api = {
         return apiFetch('/api/brew-plans');
     },
 
-    getBrewPlan(id) {
-        return apiFetch(`/api/brew-plans/${enc(id)}`);
+    getBrewPlan(id, { fresh } = {}) {
+        return apiFetch(`/api/brew-plans/${enc(id)}`, { fresh });
     },
 
     createBrewPlan(payload) {
@@ -680,7 +882,17 @@ function retrySignIn() {
     window.location.reload();
 }
 
-function signOutUser() {
+// 先刪再等：等的時候頁面被關掉也已經刪過；還在路上的更新結束後再刪一次。
+async function signOutUser() {
+    clearTimeout(offlineTimer);
+    state.user = null;
+    signOutChannel?.postMessage('bye');
+    ['cupping', 'tasting'].forEach(clearFormDraft);
+    await clearOfflineCopy();
+    if (offlineSaving) {
+        await Promise.race([offlineSaving, new Promise(resolve => setTimeout(resolve, 2000))]);
+        await clearOfflineCopy();
+    }
     window.location.assign('/cdn-cgi/access/logout');
 }
 
@@ -762,10 +974,10 @@ function installRowMarkup(install) {
     if (!install) return '';
     let detail = '';
     if (install === 'installed') {
-        detail = '<span class="account-row-end"><i class="bi bi-check-circle me-1"></i>已安裝</span>';
+        detail = '<span class="account-row-end"><i class="bi bi-check-circle me-1" aria-hidden="true"></i>已安裝</span>';
     } else if (install === 'prompt') {
         detail = `<button type="button" class="btn btn-sm btn-outline-primary account-row-end" id="account-install-btn">
-            <i class="bi bi-download me-1"></i>安裝
+            <i class="bi bi-download me-1" aria-hidden="true"></i>安裝
         </button>`;
     }
     const iosHint = install === 'ios'
@@ -773,7 +985,7 @@ function installRowMarkup(install) {
             <i class="bi bi-box-arrow-up" aria-hidden="true"></i>，再選「加入主畫面」。</p>`
         : '';
     return `<div class="list-group-item account-row">
-        <div class="account-row-main"><i class="bi bi-phone"></i>加入主畫面${detail}</div>
+        <div class="account-row-main"><i class="bi bi-phone" aria-hidden="true"></i>加入主畫面${detail}</div>
         ${iosHint}
     </div>`;
 }
@@ -781,38 +993,68 @@ function installRowMarkup(install) {
 // ─── View: 設定 ──────────────────────────────────────────────────────────────
 // Cloudflare Access 的 application token 只帶 email，沒有姓名與頭像
 // （那些要另外打 get-identity，為了一張頭像不值得多一次 subrequest）。
-function accountMarkup({ user, install = null }) {
+const THEME_OPTIONS = [['auto', '自動'], ['light', '淺色'], ['dark', '深色']];
+
+// 偏好的讀寫在 theme.js（要比樣式先跑）；這裡只有設定頁的切換列。
+function themeRowMarkup(theme) {
+    if (!theme) return '';
+    return `<div class="list-group-item account-row">
+        <div class="theme-row"><i class="bi bi-circle-half" aria-hidden="true"></i><span id="theme-label">外觀</span>
+            <div class="stats-toggle" role="group" aria-labelledby="theme-label">${THEME_OPTIONS.map(([id, label]) =>
+        `<button type="button" class="stats-toggle-btn" data-theme-pref="${id}" aria-pressed="${id === theme}">${label}</button>`).join('')}</div>
+        </div>
+        <p class="account-row-hint">自動：跟著手機或電腦的系統設定。</p>
+    </div>`;
+}
+
+function accountMarkup({ user, install = null, theme = null }) {
     if (!user) {
         return `<div class="card account-card"><div class="card-body text-center">
-            <i class="bi bi-person-circle account-avatar-placeholder"></i>
-            <h3 class="card-title">設定</h3>
+            <i class="bi bi-person-circle account-avatar-placeholder" aria-hidden="true"></i>
+            <h2 class="card-title">設定</h2>
             <p class="text-muted">尚未取得登入身分，重新載入即可。</p>
             <button type="button" class="btn btn-primary" id="account-signin">
-                <i class="bi bi-arrow-clockwise me-2"></i>重新載入
+                <i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>重新載入
             </button>
         </div></div>`;
     }
     const email = user.email || '';
     return `<div class="card account-card"><div class="card-body text-center">
-        <i class="bi bi-person-circle account-avatar-placeholder"></i>
-        <h3 class="card-title">設定</h3>
+        <i class="bi bi-person-circle account-avatar-placeholder" aria-hidden="true"></i>
+        <h2 class="card-title">設定</h2>
         ${email ? `<p class="text-muted account-email mb-0">${escapeHtml(email)}</p>` : ''}
     </div></div>
     <div class="list-group account-list">
         <a class="list-group-item list-group-item-action account-row" href="#/stats">
-            <div class="account-row-main"><i class="bi bi-bar-chart-line"></i>我的數據<i class="bi bi-chevron-right account-row-end"></i></div>
+            <div class="account-row-main"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>我的數據<i class="bi bi-chevron-right account-row-end" aria-hidden="true"></i></div>
         </a>
+        <a class="list-group-item list-group-item-action account-row" href="#/beans">
+            <div class="account-row-main"><i class="bi bi-cup-hot" aria-hidden="true"></i>我的豆子<i class="bi bi-chevron-right account-row-end" aria-hidden="true"></i></div>
+        </a>
+        <a class="list-group-item list-group-item-action account-row" href="#/cards">
+            <div class="account-row-main"><i class="bi bi-lightbulb" aria-hidden="true"></i>風味練習<i class="bi bi-chevron-right account-row-end" aria-hidden="true"></i></div>
+        </a>
+        ${themeRowMarkup(theme)}
         ${installRowMarkup(install)}
+        ${exportRowMarkup()}
     </div>
     <div class="list-group account-list">
         <button type="button" class="list-group-item list-group-item-action account-row" id="account-signout">
-            <div class="account-row-main"><i class="bi bi-box-arrow-right"></i>登出</div>
+            <div class="account-row-main"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>登出</div>
         </button>
     </div>`;
 }
 
 function viewAccount(root) {
-    root.innerHTML = accountMarkup({ user: state.user, install: currentInstallStatus() });
+    root.innerHTML = accountMarkup({
+        user: state.user, install: currentInstallStatus(), theme: window.coffeeTheme?.get(),
+    });
+    root.querySelectorAll('[data-theme-pref]').forEach(btn => btn.addEventListener('click', () => {
+        window.coffeeTheme.set(btn.dataset.themePref);
+        root.querySelectorAll('[data-theme-pref]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    }));
+    root.querySelectorAll('[data-export]').forEach(btn =>
+        btn.addEventListener('click', () => exportMyData(btn.dataset.export, btn)));
     document.getElementById('account-signin')?.addEventListener('click', retrySignIn);
     document.getElementById('account-signout')?.addEventListener('click', signOutUser);
     document.getElementById('account-install-btn')?.addEventListener('click', promptInstall);
@@ -823,7 +1065,7 @@ function statsMarkup(stats) {
     const avg = typeof stats.avgScore === 'number' ? stats.avgScore.toFixed(1) : '—';
     const empty = stats.total === 0
         ? `<div class="empty-state">
-            <i class="bi bi-journal-plus"></i>還沒有任何記錄
+            <i class="bi bi-journal-plus" aria-hidden="true"></i>還沒有任何記錄
             <div><a class="btn btn-primary mt-3" href="#/new">
                 新增第一筆記錄
             </a></div>
@@ -835,11 +1077,11 @@ function statsMarkup(stats) {
         </div>
         <div class="card stats-list">
             <div class="stats-row">
-                <span class="stats-label"><i class="bi bi-shop"></i>記錄過的店家</span>
+                <span class="stats-label"><i class="bi bi-shop" aria-hidden="true"></i>記錄過的店家</span>
                 <span class="stats-num">${stats.shopCount}</span>
             </div>
             <div class="stats-row">
-                <span class="stats-label"><i class="bi bi-collection"></i>已完成記錄</span>
+                <span class="stats-label"><i class="bi bi-collection" aria-hidden="true"></i>已完成記錄</span>
                 <span class="stats-num">${stats.total}</span>
             </div>
             <div class="stats-row stats-row-sub">
@@ -855,7 +1097,7 @@ function statsMarkup(stats) {
                 <span class="stats-num">${stats.sessions} <small>場 · ${stats.sessionCups} 杯</small></span>
             </div>
             <div class="stats-row">
-                <span class="stats-label"><i class="bi bi-award"></i>我的平均分數</span>
+                <span class="stats-label"><i class="bi bi-award" aria-hidden="true"></i>我的平均分數</span>
                 <span class="stats-num">${avg}</span>
             </div>
         </div>
@@ -870,7 +1112,7 @@ const STATS_TABS = [
 ];
 
 function statsChartEmpty(text) {
-    return `<div class="stats-chart-empty"><i class="bi bi-bar-chart"></i>${text}</div>`;
+    return `<div class="stats-chart-empty"><i class="bi bi-bar-chart" aria-hidden="true"></i>${text}</div>`;
 }
 
 function statsDistMarkup(distribution) {
@@ -971,7 +1213,7 @@ function statsFlavorMarkup(categories) {
         } else if (h >= 20 && w >= nameW) {
             text = `<text class="stats-flavor-name" x="${cx}" y="${cy + 4}" text-anchor="middle">${name}</text>`;
         }
-        return `<g><title>${name} ${b.count} 次</title>
+        return `<g fill="${flavorTextColor(b.color)}"><title>${name} ${b.count} 次</title>
             <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${b.color}"></rect>${text}</g>`;
     }).join('');
     const label = `風味類別占比：${items.map(c => `${escapeHtml(c.name)} ${c.count} 次`).join('、')}`;
@@ -1037,21 +1279,24 @@ function mountStatsCharts(box, records) {
 
 async function viewStats(root) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         // refreshShopsCache 失敗只會 warn：排行照樣顯示，店名留空。
         // 風味偏好要 evaluations / observation，沒帶旗標 Worker 不回這兩欄。
-        const [records] = await Promise.all([api.listRecords({ type: 'all', withEvaluations: true }), refreshShopsCache()]);
+        const [records] = await Promise.all([api.listRecords({ type: 'all', withEvaluations: true, withBrew: true }), refreshShopsCache()]);
         if (!isCurrent()) return;
         const stats = summarizePersonalStats(records);
-        root.innerHTML = statsMarkup(stats) + (stats.total > 0 ? '<div id="stats-charts"></div>' : '');
-        if (stats.total > 0) mountStatsCharts(document.getElementById('stats-charts'), records);
+        root.innerHTML = statsMarkup(stats) + (stats.total > 0 ? '<div id="stats-charts"></div><div id="stats-taste"></div>' : '');
+        if (stats.total > 0) {
+            mountStatsCharts(document.getElementById('stats-charts'), records);
+            mountTaste(document.getElementById('stats-taste'), flattenSessionCups(records));
+        }
     } catch (e) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
             <div><button type="button" class="btn btn-outline-secondary mt-3" id="stats-retry">
                 重新載入
             </button></div>
@@ -1325,7 +1570,7 @@ function brewBarMarkup(steps, { labels = false } = {}) {
 // href 為 null：清單頁是主要入口，沒有上一層可回。
 function brewBackHeader(href, title, right = '') {
     return `<div class="stats-header bp-header">
-        ${href ? `<a class="stats-back" href="${href}" aria-label="返回"><i class="bi bi-chevron-left"></i></a>` : ''}
+        ${href ? `<a class="stats-back" href="${href}" aria-label="返回"><i class="bi bi-chevron-left" aria-hidden="true"></i></a>` : ''}
         <h2 class="stats-title bp-title">${escapeHtml(title)}</h2>
         ${right}
     </div>`;
@@ -1334,7 +1579,7 @@ function brewBackHeader(href, title, right = '') {
 function brewLoadError(root, e) {
     console.error(e);
     root.innerHTML = `<div class="empty-state error">
-        <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         <div><button type="button" class="btn btn-outline-secondary mt-3" id="bp-retry">重新載入</button></div>
     </div>`;
     document.getElementById('bp-retry').addEventListener('click', () => renderRoute());
@@ -1364,7 +1609,7 @@ function brewPlansListMarkup(mine) {
         ? mine.map(brewPlanRowMarkup).join('')
         : '<p class="bp-empty">還沒有自己的計劃。可以從下面的內建手沖法「複製成我的」。</p>';
     return brewBackHeader(null, '沖煮計劃',
-        '<a class="btn btn-primary btn-sm bp-new" href="#/plans/new"><i class="bi bi-plus-lg"></i>新增</a>') + `
+        '<a class="btn btn-primary btn-sm bp-new" href="#/plans/new"><i class="bi bi-plus-lg" aria-hidden="true"></i>新增</a>') + `
         <h3 class="bp-section-title">我的計劃</h3>
         <div class="card bp-list">${mineBody}</div>
         <h3 class="bp-section-title">內建手沖法</h3>
@@ -1373,7 +1618,7 @@ function brewPlansListMarkup(mine) {
 
 async function viewBrewPlans(root) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         const mine = await api.listBrewPlans();
@@ -1396,9 +1641,9 @@ function brewTimelineMarkup(plan) {
     const items = blocks.map((b, k) => {
         const isPour = b.kind === 'pour';
         const node = isPour && b.bloom
-            ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2"></i></span>'
+            ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2" aria-hidden="true"></i></span>'
             : isPour ? '<span class="bp-node bp-node-dot"></span>'
-                : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split"></i></span>';
+                : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>';
         const after = blocks[k + 1];
         const railBelow = after && after.kind === 'wait' ? 'bp-rail-wait' : 'bp-rail-pour';
         const note = [b.temp != null ? `${fmtGrams(b.temp)}°C` : '', b.note].filter(Boolean).join(' · ');
@@ -1429,8 +1674,8 @@ function brewTimelineMarkup(plan) {
 function brewPlanDetailMarkup(plan) {
     const s = planSummary(plan);
     const right = plan.builtin
-        ? '<span class="bp-badge"><i class="bi bi-lock"></i>內建</span>'
-        : `<a class="btn btn-outline-secondary btn-sm" href="#/plans/${enc(plan.id)}/edit"><i class="bi bi-pencil"></i>編輯</a>`;
+        ? '<span class="bp-badge"><i class="bi bi-lock" aria-hidden="true"></i>內建</span>'
+        : `<a class="btn btn-outline-secondary btn-sm" href="#/plans/${enc(plan.id)}/edit"><i class="bi bi-pencil" aria-hidden="true"></i>編輯</a>`;
     const meta = [['濾杯', plan.dripper || '—'], ['研磨', plan.grind || '—'], ['粉量', `${fmtGrams(plan.dose_g)} g`],
         ['水溫', plan.water_temp == null ? '—' : brewTempLabel(plan.water_temp)]];
     return brewBackHeader('#/plans', plan.name, right) + `
@@ -1441,9 +1686,11 @@ function brewPlanDetailMarkup(plan) {
                 <span class="bp-overview-sum">${s.ratio} · ${fmtGrams(s.total)} g 總水量</span></div>
             ${brewBarMarkup(plan.steps, { labels: true })}
         </div>
+        <a class="btn btn-primary bp-copy" href="#/plans/${enc(plan.id)}/brew">
+            <i class="bi bi-play-fill" aria-hidden="true"></i>開始沖煮</a>
         ${brewTimelineMarkup(plan)}
-        ${plan.builtin ? `<a class="btn btn-primary bp-copy" href="#/plans/new?from=${enc(plan.id)}">
-            <i class="bi bi-copy"></i>複製成我的</a>` : ''}`;
+        ${plan.builtin ? `<a class="btn btn-outline-secondary bp-copy" href="#/plans/new?from=${enc(plan.id)}">
+            <i class="bi bi-copy" aria-hidden="true"></i>複製成我的</a>` : ''}`;
 }
 
 async function viewBrewPlanDetail(root, id) {
@@ -1476,9 +1723,9 @@ function brewStepRowMarkup(rows, i, starts, cums, open, errors) {
     const isPour = r.type === 'pour';
     const isOpen = open.has(i);
     const node = isPour && r.bloom
-        ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2"></i></span>'
+        ? '<span class="bp-node bp-node-bloom" role="img" aria-label="悶蒸"><i class="bi bi-cloud-haze2" aria-hidden="true"></i></span>'
         : isPour ? '<span class="bp-node bp-node-dot"></span>'
-            : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split"></i></span>';
+            : '<span class="bp-node bp-node-wait" role="img" aria-label="等待"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>';
     const seconds = brewStepper('seconds', i, Number.isNaN(r.seconds) ? '' : r.seconds, '這一步幾秒', '秒');
     // 375px 下列上放不下 ✕：「刪除這步」收在 ⚙ 面板裡（注水、等待都一樣）。
     const controls = isPour
@@ -1502,7 +1749,7 @@ function brewStepRowMarkup(rows, i, starts, cums, open, errors) {
         <div class="bp-point-rail ${i === 0 ? 'bp-rail-first' : ''} ${isPour ? 'bp-rail-pour' : 'bp-rail-wait'}">${node}</div>
         <div class="bp-step-body">
             <div class="bp-step-main">${controls}
-                <button type="button" class="bp-icon-btn ${isOpen ? 'active' : ''}" data-act="gear" data-index="${i}" aria-label="這一步的設定" aria-expanded="${isOpen}"><i class="bi bi-sliders"></i></button>
+                <button type="button" class="bp-icon-btn ${isOpen ? 'active' : ''}" data-act="gear" data-index="${i}" aria-label="這一步的設定" aria-expanded="${isOpen}"><i class="bi bi-sliders" aria-hidden="true"></i></button>
             </div>
             ${!isOpen && tags.length ? `<div class="bp-tags">${tags.join('')}</div>` : ''}
             ${panel}
@@ -1518,7 +1765,7 @@ function brewChips(name, options, value, { blocks = false } = {}) {
 
 function brewFormMarkup(draft, { planId }) {
     const isNew = !planId;
-    const right = isNew ? '' : `<button type="button" class="bp-icon-btn bp-danger" id="bp-delete" aria-label="刪除計劃"><i class="bi bi-trash"></i></button>`;
+    const right = isNew ? '' : `<button type="button" class="bp-icon-btn bp-danger" id="bp-delete" aria-label="刪除計劃"><i class="bi bi-trash" aria-hidden="true"></i></button>`;
     const doseIdx = BREW_DOSES.reduce((best, g, k) => (Math.abs(g - draft.dose_g) < Math.abs(BREW_DOSES[best] - draft.dose_g) ? k : best), 0);
     const otherDripper = draft.dripper && !BREW_DRIPPERS.includes(draft.dripper);
     return brewBackHeader(isNew ? '#/plans' : `#/plans/${enc(planId)}`, isNew ? '新增計劃' : '編輯計劃', right) + `
@@ -1534,7 +1781,7 @@ function brewFormMarkup(draft, { planId }) {
         <div class="card bp-card">
             <button type="button" class="bp-fold" id="bp-gear-toggle" aria-expanded="false" aria-controls="bp-gear">
                 <span class="bp-fold-title">器材與參數</span><span class="bp-fold-sum" id="bp-gear-sum"></span>
-                <i class="bi bi-chevron-down"></i></button>
+                <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
             <div id="bp-gear" hidden>
                 <div class="bp-label">濾杯</div>
                 <div class="bp-chips">${brewChips('dripper', [...BREW_DRIPPERS, '其他'], otherDripper ? '其他' : draft.dripper)}</div>
@@ -1555,7 +1802,7 @@ function brewFormMarkup(draft, { planId }) {
         <div class="card bp-card">
             <button type="button" class="bp-fold" id="bp-steps-toggle" aria-expanded="false" aria-controls="bp-steps">
                 <span class="bp-fold-title">沖煮總覽</span><span class="bp-overview-sum" id="bp-overview-sum"></span>
-                <i class="bi bi-chevron-down"></i></button>
+                <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
             <div id="bp-overview-bar"></div>
             <div id="bp-steps" hidden></div>
             <div class="bp-error" data-error="rows"></div>
@@ -1569,7 +1816,7 @@ async function viewBrewPlanForm(root, { planId = null, fromId = null } = {}) {
     const isCurrent = captureRoute();
     let plan = null;
     try {
-        if (planId) plan = await api.getBrewPlan(planId);
+        if (planId) plan = await api.getBrewPlan(planId, { fresh: true });
         else if (fromId) plan = await findBrewPlan(fromId);
     } catch (e) {
         if (isCurrent()) brewLoadError(root, e);
@@ -1581,6 +1828,7 @@ async function viewBrewPlanForm(root, { planId = null, fromId = null } = {}) {
 }
 
 function mountBrewPlanForm(root, { planId, draft }) {
+    const isCurrent = captureRoute();
     const isNew = !planId;
     const open = new Set();
     let errors = [];
@@ -1618,8 +1866,8 @@ function mountBrewPlanForm(root, { planId, draft }) {
             ${draft.rows.map((_, i) => brewStepRowMarkup(draft.rows, i, starts, cums, open, errors)).join('')}
         </ol>
         <div class="bp-add">
-            <button type="button" class="btn btn-outline-primary btn-sm" data-act="add-pour" ${full ? 'disabled' : ''}><i class="bi bi-droplet-fill"></i>注水</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-act="add-wait" ${full ? 'disabled' : ''}><i class="bi bi-hourglass-split"></i>等待</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" data-act="add-pour" ${full ? 'disabled' : ''}><i class="bi bi-droplet-fill" aria-hidden="true"></i>注水</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-act="add-wait" ${full ? 'disabled' : ''}><i class="bi bi-hourglass-split" aria-hidden="true"></i>等待</button>
         </div>
         <ol class="bp-timeline"><li class="bp-point bp-point-end">
             <div class="bp-point-time"><span class="bp-clock">${fmtClock(s.endSeconds)}</span></div>
@@ -1726,7 +1974,7 @@ function mountBrewPlanForm(root, { planId, draft }) {
         try {
             await api.deleteBrewPlan(planId);
             showToast('已刪除');
-            navigate('/plans');
+            if (isCurrent()) navigate('/plans');
         } catch (e) {
             showFailureToast('刪除', e);
         }
@@ -1748,7 +1996,7 @@ function mountBrewPlanForm(root, { planId, draft }) {
             const body = brewPlanPayload(draft);
             const saved = isNew ? await api.createBrewPlan(body) : await api.updateBrewPlan(planId, body);
             showToast('已儲存');
-            navigate(`/plans/${saved?.id || planId}`);
+            if (isCurrent()) navigate(`/plans/${saved?.id || planId}`);
         } catch (err) {
             if (err.code === '23505') {
                 errors = [{ field: 'name', message: '已有同名計劃' }];
@@ -1790,6 +2038,15 @@ function parseHash() {
     return { parts, raw, query };
 }
 
+// 手打或壞掉的網址可能不是合法的編碼（例：#/beans/%）。
+function decodePart(part) {
+    try {
+        return decodeURIComponent(part);
+    } catch {
+        return part;
+    }
+}
+
 function navigate(path) {
     if (location.hash === `#${path}`) {
         renderRoute();
@@ -1807,10 +2064,17 @@ function captureRoute() {
     return () => gen === routeGen;
 }
 
+// 離開目前頁面時要停掉的東西（計時、聲音、螢幕常亮），由那一頁自己登記。
+let routeCleanup = null;
+
 async function renderRoute() {
     routeGen += 1;
+    routeCleanup?.();
+    routeCleanup = null;
     const { parts, query } = parseHash();
     const root = document.getElementById('app');
+
+    announceRoute(parts);
 
     // Cleanup transient form state when leaving a form route
     state.currentForm = null;
@@ -1821,7 +2085,10 @@ async function renderRoute() {
     } else if (parts[0] === 'new' && !parts[1]) {
         viewNewModePicker(root);
     } else if (parts[0] === 'new' && (parts[1] === 'cupping' || parts[1] === 'tasting')) {
-        await viewForm(root, { mode: parts[1], recordId: null, prefillShopId: query.shop || null });
+        await viewForm(root, {
+            mode: parts[1], recordId: null, prefillShopId: query.shop || null,
+            prefill: parts[1] === 'cupping' ? { fromId: query.from, planId: query.plan, seconds: Number(query.time) || null } : null,
+        });
     } else if (parts[0] === 'cupping' && parts[1]) {
         await viewRecordDetail(root, { mode: 'cupping', recordId: parts[1] });
     } else if (parts[0] === 'tasting' && parts[1]) {
@@ -1838,6 +2105,12 @@ async function renderRoute() {
         await viewShopDetail(root, parts[1]);
     } else if (parts[0] === 'me') {
         viewAccount(root);
+    } else if (parts[0] === 'compare') {
+        await viewCompare(root, parts.slice(1));
+    } else if (parts[0] === 'beans') {
+        await viewBeans(root, parts[1] ? decodePart(parts[1]) : null);
+    } else if (parts[0] === 'cards') {
+        await viewFlashcards(root);
     } else if (parts[0] === 'stats') {
         await viewStats(root);
     } else if (parts[0] === 'plans' && !parts[1]) {
@@ -1846,6 +2119,8 @@ async function renderRoute() {
         await viewBrewPlanForm(root, { fromId: query.from || null });
     } else if (parts[0] === 'plans' && parts[2] === 'edit') {
         await viewBrewPlanForm(root, { planId: parts[1] });
+    } else if (parts[0] === 'plans' && parts[2] === 'brew') {
+        await viewBrewTimer(root, parts[1]);
     } else if (parts[0] === 'plans') {
         await viewBrewPlanDetail(root, parts[1]);
     } else {
@@ -1855,12 +2130,45 @@ async function renderRoute() {
     updateTabbarActive();
 }
 
+const APP_NAME = '咖啡記錄';
+const PAGE_TITLES = {
+    records: '記錄', stats: '我的數據', beans: '我的豆子', cards: '風味練習', me: '設定', compare: '比較',
+};
+
+function pageTitle(parts) {
+    const [page = 'records', id, action] = parts;
+    if (page === 'new') return id ? `新增${TYPE_LABELS[id] || '記錄'}` : '新增記錄';
+    if (page === 'plans') {
+        if (!id) return '沖煮計劃';
+        if (action === 'brew') return '沖煮計時';
+        return action === 'edit' ? '編輯計劃' : id === 'new' ? '新增計劃' : '計劃內容';
+    }
+    if (page === 'shops') return id ? '店家內容' : '店家';
+    if (TYPE_LABELS[page]) return action === 'edit' ? `編輯${TYPE_LABELS[page]}` : `${TYPE_LABELS[page]}內容`;
+    return PAGE_TITLES[page] || '找不到頁面';
+}
+
+// 換頁：分頁標題換成這一頁，焦點移到（看不見的）標題，讓螢幕閱讀器念出來。
+// 第一次載入不搶焦點；同一頁重畫（重新同步、重新載入）也不動。
+let announcedPage = null;
+function announceRoute(parts) {
+    const title = pageTitle(parts);
+    document.title = `${title} · ${APP_NAME}`;
+    const heading = document.getElementById('page-title');
+    if (!heading) return;
+    heading.textContent = title;
+    // 只看路徑：搜尋與篩選會改網址的參數，那不算換頁。
+    const page = parts.join('/');
+    if (announcedPage !== null && announcedPage !== page) heading.focus({ preventScroll: true });
+    announcedPage = page;
+}
+
 function updateTabbarActive() {
     const { parts } = parseHash();
     const links = [...document.querySelectorAll('.tabbar-btn')];
     // 路由第一段就是導覽的 data-route；沒有對應入口的（沖煮、品鑑、杯測的單筆頁）都算在「記錄」底下。
-    // 我的數據是設定底下的子頁（#172 / #164）。
-    const first = parts[0] === 'stats' ? '/me' : `/${parts[0] || 'records'}`;
+    // 我的數據、風味練習是設定底下的子頁（#172 / #164）。
+    const first = ['stats', 'cards', 'beans'].includes(parts[0]) ? '/me' : `/${parts[0] || 'records'}`;
     const activeRoute = links.some(a => a.dataset.route === first) ? first : '/records';
     links.forEach(a => {
         const isActive = a.dataset.route === activeRoute;
@@ -1873,7 +2181,7 @@ function updateTabbarActive() {
 function viewNotFound(root) {
     root.innerHTML = `
         <div class="card"><div class="card-body">
-            <h3 class="card-title"><i class="bi bi-question-circle"></i>找不到頁面</h3>
+            <h2 class="card-title"><i class="bi bi-question-circle" aria-hidden="true"></i>找不到頁面</h2>
             <p class="text-muted">這個網址沒有對應的頁面。</p>
             <a class="btn btn-primary" href="#/records">回到記錄列表</a>
         </div></div>`;
@@ -2010,8 +2318,16 @@ function recordHref(r) {
 
 // ─── Records list filtering ──────────────────────────────────────────────────
 // 進階篩選一律在前端套用（記錄量級小，且日期欄位依類型而異）。
+// created_at 是 UTC 時間戳，要換成裝置時區的日期：台灣早上 8 點前存的，UTC 還是前一天。
+function localDateStr(iso) {
+    if (!iso || iso.length <= 10) return iso || '';
+    const d = new Date(iso);
+    const pad = n => String(n).padStart(2, '0');
+    return Number.isNaN(+d) ? '' : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function recordDateStr(r) {
-    return (recordDateIso(r) || '').slice(0, 10);
+    return localDateStr(recordDateIso(r));
 }
 
 // 全文搜尋：kw 已去頭尾空白並轉小寫，整串當一個子字串比對。回傳第一個命中的
@@ -2255,7 +2571,7 @@ function openFilterDrawer() {
     const f = state.listFilter;
     const tierChips = totalScoreTiers.map(t => `
         <button type="button" class="filter-chip ${t.cssClass} ${f.tiers.includes(t.id) ? 'selected' : ''}"
-                data-tier-id="${t.id}">${t.medal} ${escapeHtml(t.badgeName)} · ${escapeHtml(t.label)}</button>`).join('');
+                aria-pressed="${f.tiers.includes(t.id)}" data-tier-id="${t.id}">${t.medal} ${escapeHtml(t.badgeName)} · ${escapeHtml(t.label)}</button>`).join('');
 
     const opener = document.activeElement;
     const backdrop = document.createElement('div');
@@ -2264,7 +2580,7 @@ function openFilterDrawer() {
         <div class="filter-drawer" role="dialog" aria-modal="true" aria-label="進階篩選">
             <header class="modal-header">
                 <h3>進階篩選</h3>
-                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg"></i></button>
+                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
             </header>
             <div class="modal-body">
                 <div class="filter-group">
@@ -2310,7 +2626,7 @@ function openFilterDrawer() {
             const i = state.listFilter.tiers.indexOf(id);
             if (i >= 0) state.listFilter.tiers.splice(i, 1);
             else state.listFilter.tiers.push(id);
-            btn.classList.toggle('selected');
+            setSelected(btn, i < 0);
             onFilterChange();
         });
     });
@@ -2323,13 +2639,13 @@ function openFilterDrawer() {
     backdrop.querySelector('#filter-clear-all').addEventListener('click', () => {
         // 排序 / 分組只是呈現方式，不算篩選，保留原值。
         state.listFilter = { ...state.listFilter, type: 'all', q: '', tiers: [], dateFrom: '', dateTo: '' };
-        backdrop.querySelectorAll('[data-tier-id]').forEach(b => b.classList.remove('selected'));
+        backdrop.querySelectorAll('[data-tier-id]').forEach(b => setSelected(b, false));
         fromEl.value = '';
         toEl.value = '';
         const qEl = document.getElementById('filter-q');
         if (qEl) qEl.value = '';
         document.querySelectorAll('.filter-chip[data-filter-type]').forEach(b =>
-            b.classList.toggle('selected', b.dataset.filterType === 'all'));
+            setSelected(b, b.dataset.filterType === 'all'));
         onFilterChange();
     });
 }
@@ -2354,7 +2670,7 @@ async function viewRecordsList(root, query = {}) {
                        placeholder="搜尋豆名、店家、風味、備註…" aria-label="搜尋記錄" autocomplete="off">
             </div>
             <button type="button" class="btn btn-sm btn-outline-secondary filter-adv-btn" id="filter-adv-btn">
-                <i class="bi bi-sliders"></i>進階篩選<span class="filter-adv-badge" id="filter-adv-badge" hidden></span>
+                <i class="bi bi-sliders" aria-hidden="true"></i>進階篩選<span class="filter-adv-badge" id="filter-adv-badge" hidden></span>
             </button>
         </div>
         <div class="list-order-bar">
@@ -2364,8 +2680,16 @@ async function viewRecordsList(root, query = {}) {
             <select class="form-select form-select-sm" id="list-group" aria-label="分組">
                 ${Object.entries(GROUP_OPTIONS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
             </select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="list-compare" aria-pressed="false">比較</button>
         </div>
+        <p class="compare-hint" id="compare-hint" role="status"></p>
         <div id="records-list" class="records-list"></div>`;
+    comparePicks = null;
+    document.getElementById('list-compare').addEventListener('click', () => {
+        comparePicks = comparePicks ? null : [];
+        drawCompareMode();
+    });
+    document.getElementById('records-list').addEventListener('click', onCompareClick);
 
     // 舊連結 ?shop= 已讀成 q，網址也改寫成 ?q=。
     if (query.shop && !query.q) syncFilterToHash();
@@ -2395,11 +2719,11 @@ async function viewRecordsList(root, query = {}) {
 
     // Type chips
     document.querySelectorAll('.filter-chip[data-filter-type]').forEach(btn => {
-        btn.classList.toggle('selected', btn.dataset.filterType === state.listFilter.type);
+        setSelected(btn, btn.dataset.filterType === state.listFilter.type);
         btn.addEventListener('click', () => {
             state.listFilter.type = btn.dataset.filterType;
             document.querySelectorAll('.filter-chip[data-filter-type]').forEach(b =>
-                b.classList.toggle('selected', b === btn));
+                setSelected(b, b === btn));
             onFilterChange();
         });
     });
@@ -2444,7 +2768,7 @@ async function loadAndRenderCards() {
     listRows = null;
     listRowsHaveSearch = false;
     listPendingSearch = withSearch;
-    container.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    container.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     try {
         const [rows] = await Promise.all([api.listRecords({ type: state.listFilter.type, withSearch }), listShopsReady]);
         if (seq !== listReqSeq || !container.isConnected) return;
@@ -2457,7 +2781,7 @@ async function loadAndRenderCards() {
         listPendingSearch = false;
         console.error(e);
         container.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -2478,7 +2802,7 @@ function renderCards() {
     const rows = applyAdvancedFilters(group === 'none' ? listRows : rowsForGrouping(listRows));
     if (rows.length === 0 && q) {
         container.innerHTML = `<div class="empty-state">
-            <i class="bi bi-search"></i>
+            <i class="bi bi-search" aria-hidden="true"></i>
             <p>找不到含「${escapeHtml(q)}」的記錄</p>
             <p class="empty-state-hint">換個關鍵字，或清除搜尋看看</p>
             <button type="button" class="btn btn-outline-secondary btn-sm" id="records-clear-search">清除搜尋</button>
@@ -2497,11 +2821,11 @@ function renderCards() {
     if (rows.length === 0) {
         container.innerHTML = hasAnyFilter()
             ? `<div class="empty-state">
-                <i class="bi bi-funnel"></i>
+                <i class="bi bi-funnel" aria-hidden="true"></i>
                 <p>找不到符合條件的記錄</p>
             </div>`
             : `<div class="empty-state">
-                <i class="bi bi-inbox"></i>
+                <i class="bi bi-inbox" aria-hidden="true"></i>
                 <p>還沒有記錄</p>
                 <a class="btn btn-primary btn-sm" href="#/new">新增第一筆</a>
             </div>`;
@@ -2510,6 +2834,7 @@ function renderCards() {
     container.innerHTML = group === 'none'
         ? sortRecords(rows, sort).map(r => renderRecordCard(r, kw)).join('')
         : groupRecords(rows, group, sort).map(g => renderRecordGroup(g, kw)).join('');
+    drawCompareMode();
 }
 
 // 沒取名的場次用建立時間當名字：同一天的好幾場在清單上才分得出來。
@@ -2570,10 +2895,10 @@ function renderRecordCard(r, kw = '') {
     const hit = kw ? searchHit(r, kw) : null;
     let extraMeta = '';
     if (type === 'session') {
-        extraMeta = `<span><i class="bi bi-cup"></i>${(r.cups || []).length} 杯</span>`
-            + (best ? `<span><i class="bi bi-trophy"></i>${escapeHtml(best.code)}${best.bean_name ? ` · ${escapeHtml(best.bean_name)}` : ''}</span>` : '');
+        extraMeta = `<span><i class="bi bi-cup" aria-hidden="true"></i>${(r.cups || []).length} 杯</span>`
+            + (best ? `<span><i class="bi bi-trophy" aria-hidden="true"></i>${escapeHtml(best.code)}${best.bean_name ? ` · ${escapeHtml(best.bean_name)}` : ''}</span>` : '');
     } else if (type === 'session_cup') {
-        extraMeta = `<span><i class="bi bi-grid-3x3-gap"></i>${escapeHtml(r.session_title || TYPE_LABELS.session)} · ${escapeHtml(r.code)}</span>`;
+        extraMeta = `<span><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i>${escapeHtml(r.session_title || TYPE_LABELS.session)} · ${escapeHtml(r.code)}</span>`;
     }
     return `
         <a class="record-card" href="${recordHref(r)}">
@@ -2587,13 +2912,13 @@ function renderRecordCard(r, kw = '') {
                     <span class="record-card-title">${escapeHtml(title)}</span>
                 </div>
                 <div class="record-card-meta">
-                    ${shop ? `<span><i class="bi bi-shop"></i>${escapeHtml(shop)}</span>` : ''}
+                    ${shop ? `<span><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</span>` : ''}
                     ${extraMeta}
-                    ${date ? `<span><i class="bi bi-calendar3"></i>${escapeHtml(date)}</span>` : ''}
+                    ${date ? `<span><i class="bi bi-calendar3" aria-hidden="true"></i>${escapeHtml(date)}</span>` : ''}
                 </div>
                 ${hit ? `<div class="record-card-hit">${renderSearchHit(hit, kw)}</div>` : ''}
             </div>
-            <i class="bi bi-chevron-right record-card-chevron"></i>
+            <i class="bi bi-chevron-right record-card-chevron" aria-hidden="true"></i>
         </a>`;
 }
 
@@ -2603,11 +2928,11 @@ function renderRecordCard(r, kw = '') {
 // 或它失敗了。兩種都是「重新載入」能解的。
 function renderSignInRequired() {
     return `<div class="card account-card"><div class="card-body text-center">
-        <i class="bi bi-lock account-avatar-placeholder"></i>
-        <h3 class="card-title">請先登入</h3>
+        <i class="bi bi-lock account-avatar-placeholder" aria-hidden="true"></i>
+        <h2 class="card-title">請先登入</h2>
         <p class="text-muted">你的記錄與店家筆記只有登入後才看得到。</p>
         <button type="button" class="btn btn-primary" id="gate-signin">
-            <i class="bi bi-arrow-clockwise me-2"></i>重新載入
+            <i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>重新載入
         </button>
     </div></div>`;
 }
@@ -2631,18 +2956,18 @@ function newModePickerOptions(shopId = null) {
     return `
         <div class="new-mode-picker">
             <a class="new-mode-picker-btn" href="#/new/cupping${suffix}">
-                <span class="new-mode-picker-icon"><i class="bi bi-cup-hot"></i></span>
+                <span class="new-mode-picker-icon"><i class="bi bi-cup-hot" aria-hidden="true"></i></span>
                 <span class="new-mode-picker-label">${TYPE_LABELS.cupping}</span>
                 <span class="new-mode-picker-desc">記錄自家或樣品豆，含沖煮參數與評分</span>
             </a>
             <a class="new-mode-picker-btn" href="#/new/tasting${suffix}">
-                <span class="new-mode-picker-icon"><i class="bi bi-shop"></i></span>
+                <span class="new-mode-picker-icon"><i class="bi bi-shop" aria-hidden="true"></i></span>
                 <span class="new-mode-picker-label">${TYPE_LABELS.tasting}</span>
                 <span class="new-mode-picker-desc">記錄店家飲用體驗，含氛圍、裝潢、服務</span>
             </a>
             ${shopId ? '' : `
             <a class="new-mode-picker-btn" href="#/new/session">
-                <span class="new-mode-picker-icon"><i class="bi bi-grid-3x3-gap"></i></span>
+                <span class="new-mode-picker-icon"><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i></span>
                 <span class="new-mode-picker-label">${TYPE_LABELS.session}</span>
                 <span class="new-mode-picker-desc">一次比較多支豆，每杯以編號或 A、B、C 編碼</span>
             </a>`}
@@ -2655,24 +2980,137 @@ function viewNewModePicker(root) {
     root.innerHTML = `
         <div class="card new-mode-picker-card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-plus-circle"></i>新增記錄</h3>
+                <h2 class="card-title"><i class="bi bi-plus-circle" aria-hidden="true"></i>新增記錄</h2>
                 <p class="new-mode-picker-hint">請先選擇記錄類型，建立後無法變更。</p>
                 ${newModePickerOptions()}
             </div>
         </div>`;
 }
 
+// ─── View: 比較兩筆 (#/compare/<type>-<id>/<type>-<id>，#28) ─────────────────
+// 差 1 分以上才標出來：調整分每格 0.5，差半格多半只是當天的感覺。
+const COMPARE_GAP = 1;
+
+function compareRecordPair(a, b) {
+    const [va, vb] = [a, b].map(r => recordAdjustments(r._type, r));
+    const names = r => [...new Set(recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).map(m => m.name))];
+    const [fa, fb] = [names(a), names(b)];
+    return {
+        scores: adjustmentFields.map(({ key, label }) => {
+            const both = typeof va[key] === 'number' && typeof vb[key] === 'number';
+            const gap = both ? va[key] - vb[key] : 0;
+            return { label, a: va[key], b: vb[key], higher: Math.abs(gap) < COMPARE_GAP ? null : gap > 0 ? 'a' : 'b' };
+        }),
+        flavors: { both: fa.filter(n => fb.includes(n)), a: fa.filter(n => !fb.includes(n)), b: fb.filter(n => !fa.includes(n)) },
+        brewing: a._type === 'cupping' && b._type === 'cupping'
+            ? brewingRows(a, { showEmpty: true }).map(([label, v], i) => ({ label, a: v, b: brewingRows(b, { showEmpty: true })[i][1] }))
+                .filter(row => row.a !== '—' || row.b !== '—')
+            : [],
+    };
+}
+
+// 兩筆疊在同一組刻度上；第二筆用虛線，不只靠顏色分。
+function compareRadarMarkup(a, b) {
+    const values = [a, b].map(r => recordAdjustments(r._type, r));
+    const box = { cx: 150, cy: 122, radius: 88 };
+    const top = Math.max(...values.flatMap(v => Object.values(v)).filter(v => typeof v === 'number'), 2);
+    const shapes = values.map(v => radarGeometry(v, box, top));
+    if (shapes.some(g => !g)) return '';
+    return `<svg class="radar compare-radar" viewBox="0 0 300 244" role="img" aria-label="兩筆的 8 項評分疊圖，數字見下表">
+        ${shapes[0].rings.map(({ value, points }) => `<polygon class="radar-ring${value === 0 ? ' is-zero' : ''}" points="${radarPoints(points)}"></polygon>`).join('')}
+        ${shapes.map((g, i) => `<polygon class="compare-shape is-${i ? 'b' : 'a'}" points="${radarPoints(g.shape)}"></polygon>`).join('')}
+        ${shapes[0].labels.map(l => `<text class="radar-label" x="${l.x.toFixed(1)}" y="${l.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle">${l.text}</text>`).join('')}
+    </svg>`;
+}
+
+function compareHeadMarkup(r, side) {
+    const tier = scoreTier(r);
+    const shop = shopName(r.shop_id);
+    return `<th scope="col"><a class="compare-title" href="${recordHref(r)}"><span class="compare-key is-${side}" aria-hidden="true"></span>${escapeHtml(deriveTitle(r))}</a>
+        <span class="compare-sub">${escapeHtml([shop, fmtDate(recordDateIso(r))].filter(Boolean).join(' · '))}</span>
+        ${tierBadgeHtml(tier, tier ? `${tier.medal} ${formatCupScore(r)}` : null)}</th>`;
+}
+
+function compareMarkup(a, b) {
+    const d = compareRecordPair(a, b);
+    const cell = (text, win) => `<td class="${win ? 'is-higher' : ''}">${escapeHtml(text)}${win ? '<span class="visually-hidden">（較高）</span>' : ''}</td>`;
+    const row = (label, x, y, higher = null) => `<tr><th scope="row">${escapeHtml(label)}</th>${cell(x, higher === 'a')}${cell(y, higher === 'b')}</tr>`;
+    const flavorRow = (label, names) => (names.length ? `<div class="detail-eval-row"><span class="detail-eval-key">${label}</span><span class="detail-eval-val">${names.map(escapeHtml).join('、')}</span></div>` : '');
+    const { both, a: onlyA, b: onlyB } = d.flavors;
+    return `${brewBackHeader('#/records', '比較')}
+        <div class="card"><div class="card-body">
+            ${compareRadarMarkup(a, b)}
+            <table class="compare-table">
+                <thead><tr><td></td>${compareHeadMarkup(a, 'a')}${compareHeadMarkup(b, 'b')}</tr></thead>
+                <tbody>${d.scores.map(s => row(s.label, formatAdjustment(s.a), formatAdjustment(s.b), s.higher)).join('')}
+                    ${d.brewing.map(p => row(p.label, p.a, p.b)).join('')}</tbody>
+            </table>
+        </div></div>
+        ${both.length + onlyA.length + onlyB.length ? `<div class="card"><div class="card-body">
+            <h3 class="card-title"><i class="bi bi-tags" aria-hidden="true"></i>風味</h3>
+            ${flavorRow('都有', both)}${flavorRow('只有左邊', onlyA)}${flavorRow('只有右邊', onlyB)}
+        </div></div>` : ''}`;
+}
+
+async function viewCompare(root, refs) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+    const parsed = refs.map(ref => String(ref || '').match(/^(cupping|tasting)-(.+)$/));
+    if (parsed.length !== 2 || parsed.some(m => !m)) { viewNotFound(root); return; }
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
+    try {
+        const [, ...rows] = await Promise.all([refreshShopsCache(), ...parsed.map(([, type, id]) => api.getRecord(type, id))]);
+        if (!isCurrent()) return;
+        if (rows.some(r => !r)) { viewNotFound(root); return; }
+        const [a, b] = rows.map((r, i) => ({ ...r, _type: parsed[i][1] }));
+        root.innerHTML = compareMarkup(a, b);
+    } catch (e) {
+        if (isCurrent()) brewLoadError(root, e);
+    }
+}
+
+// 列表的比較模式：點卡片是選取，選滿兩筆就過去。離開列表頁自動結束。
+let comparePicks = null;
+
+function drawCompareMode() {
+    const btn = document.getElementById('list-compare');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', String(!!comparePicks));
+    btn.textContent = comparePicks ? '取消比較' : '比較';
+    const hint = document.getElementById('compare-hint');
+    hint.textContent = comparePicks ? `點兩筆沖煮或品鑑來比較（${comparePicks.length} / 2）` : '';
+    document.querySelectorAll('#records-list .record-card').forEach(card =>
+        card.classList.toggle('is-picked', !!comparePicks?.includes(card.getAttribute('href'))));
+}
+
+function onCompareClick(e) {
+    const card = comparePicks && e.target.closest('.record-card');
+    if (!card || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    const href = card.getAttribute('href');
+    if (!/^#\/(cupping|tasting)\//.test(href)) {
+        showToast('杯測請到場次頁看排名；這裡只比較沖煮和品鑑');
+        return;
+    }
+    comparePicks = comparePicks.includes(href) ? comparePicks.filter(h => h !== href) : [...comparePicks, href];
+    if (comparePicks.length === 2) {
+        navigate(`/compare/${comparePicks.map(h => h.slice(2).replace('/', '-')).join('/')}`);
+        return;
+    }
+    drawCompareMode();
+}
+
 // ─── View: record detail (read-only) ───────────────────────────────────────
 async function viewRecordDetail(root, { mode, recordId }) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         const [, r] = await Promise.all([refreshShopsCache(), api.getRecord(mode, recordId)]);
         if (!isCurrent()) return;
         if (!r) {
             root.innerHTML = `<div class="card"><div class="card-body">
-                <h3 class="card-title"><i class="bi bi-exclamation-circle"></i>找不到記錄</h3>
+                <h2 class="card-title"><i class="bi bi-exclamation-circle" aria-hidden="true"></i>找不到記錄</h2>
                 <a class="btn btn-primary" href="#/records">回到記錄列表</a>
             </div></div>`;
             return;
@@ -2680,11 +3118,12 @@ async function viewRecordDetail(root, { mode, recordId }) {
         const planStatus = await brewPlanStatus(r);
         if (!isCurrent()) return;
         root.innerHTML = renderRecordDetail(mode, r, { planStatus });
+        document.getElementById('detail-share')?.addEventListener('click', () => openShareDialog(mode, r));
     } catch (e) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -2712,9 +3151,13 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
     return `
         <div class="detail-back-bar">
             <a class="detail-back-link" href="#/records">
-                <i class="bi bi-chevron-left"></i>返回記錄列表
+                <i class="bi bi-chevron-left" aria-hidden="true"></i>返回記錄列表
             </a>
-            <span class="record-card-type-badge type-${mode}">${TYPE_LABELS[mode]}</span>
+            <span class="detail-back-actions">
+                ${mode === 'cupping' ? `<a class="btn btn-sm btn-outline-secondary" href="#/new/cupping?from=${enc(r.id)}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>再沖</a>` : ''}
+                ${tier ? '<button type="button" class="btn btn-sm btn-outline-secondary" id="detail-share"><i class="bi bi-box-arrow-up" aria-hidden="true"></i>分享</button>' : ''}
+                <span class="record-card-type-badge type-${mode}">${TYPE_LABELS[mode]}</span>
+            </span>
         </div>
 
         <div class="card detail-header-card">
@@ -2722,13 +3165,14 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
                 <h2 class="detail-title">${escapeHtml(title)}</h2>
                 <div class="detail-meta">
                     ${shop ? (shopLinkable
-                        ? `<a class="detail-meta-shop" href="#/shops/${r.shop_id}"><i class="bi bi-shop"></i>${escapeHtml(shop)}</a>`
-                        : `<span><i class="bi bi-shop"></i>${escapeHtml(shop)}</span>`) : ''}
-                    ${date ? `<span><i class="bi bi-calendar3"></i>${escapeHtml(date)}</span>` : ''}
+                        ? `<a class="detail-meta-shop" href="#/shops/${r.shop_id}"><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</a>`
+                        : `<span><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</span>`) : ''}
+                    ${date ? `<span><i class="bi bi-calendar3" aria-hidden="true"></i>${escapeHtml(date)}</span>` : ''}
                     ${mode === 'tasting' && r.price != null
-                        ? `<span><i class="bi bi-cash-coin"></i>$${escapeHtml(String(r.price))}</span>`
+                        ? `<span><i class="bi bi-cash-coin" aria-hidden="true"></i>$${escapeHtml(String(r.price))}</span>`
                         : ''}
                 </div>
+                ${r.bean_name ? `<a class="detail-bean-link" href="${beanHref(r.bean_name)}">看這支豆的所有記錄</a>` : ''}
             </div>
         </div>
 
@@ -2738,7 +3182,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
 
         <div class="card coe-card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-award-fill"></i>分數</h3>
+                <h3 class="card-title"><i class="bi bi-award-fill" aria-hidden="true"></i>分數</h3>
                 <div class="coe-total-block">
                     <span class="coe-total-display detail-score-value">${score}</span>
                     <span class="coe-total-of">/ 100</span>
@@ -2750,7 +3194,8 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
 
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                <h3 class="card-title"><i class="bi bi-bookmark-star-fill" aria-hidden="true"></i>評分</h3>
+                ${radarMarkup(mode, r)}
                 ${renderDetailAdjustments(mode, r)}
                 ${(r.defects || (Array.isArray(r.defects_tags) && r.defects_tags.length))
                     ? renderDetailDefectsNotes(r, '負面風味與備註')
@@ -2767,7 +3212,7 @@ function renderDetailAdjustments(mode, r) {
     const legacy = !isAdjustmentRecord(mode, r);
     const flavorChips = ids => (Array.isArray(ids) ? ids : [])
         .map(decodeFlavorMeta).filter(Boolean)
-        .map(m => `<span class="detail-flavor-chip" style="--ft-color:${m.color}">${escapeHtml(m.name)}</span>`).join('');
+        .map(m => `<span class="detail-flavor-chip" style="${flavorChipStyle(m.color)}">${escapeHtml(m.name)}</span>`).join('');
     return `<div class="detail-adjust-list">${adjustmentFields.map(f => {
         const data = (legacy && f.key === 'aroma' ? r.observation?.aroma : r.evaluations?.[f.key]) || {};
         const chips = flavorChips(data.flavors);
@@ -2810,7 +3255,7 @@ function renderDetailBasicCard(mode, r) {
         return `
             <div class="card">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-info-circle"></i>咖啡資訊</h3>
+                    <h3 class="card-title"><i class="bi bi-info-circle" aria-hidden="true"></i>咖啡資訊</h3>
                     <dl class="detail-list">
                         ${rows.map(([k, v]) =>
                             `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
@@ -2828,7 +3273,7 @@ function renderDetailBasicCard(mode, r) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-journal-text"></i>品鑑資訊</h3>
+                <h3 class="card-title"><i class="bi bi-journal-text" aria-hidden="true"></i>品鑑資訊</h3>
                 <dl class="detail-list">
                     ${rows.map(([k, v]) =>
                         `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
@@ -2866,7 +3311,7 @@ function renderDetailBrewingCard(r, planStatus = null) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-sliders"></i>沖煮參數</h3>
+                <h3 class="card-title"><i class="bi bi-sliders" aria-hidden="true"></i>沖煮參數</h3>
                 ${planRef}
                 <dl class="detail-list">
                     ${rows.map(([k, v]) =>
@@ -2882,17 +3327,16 @@ function renderShopNoteLinkCard(r) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-emoji-smile"></i>店家體驗</h3>
+                <h3 class="card-title"><i class="bi bi-emoji-smile" aria-hidden="true"></i>店家體驗</h3>
                 <p class="text-muted">環境、設施、服務等體驗屬於店家而非單次品鑑，記在店家頁。</p>
                 <a class="btn btn-outline-secondary btn-sm" href="#/shops/${encodeURIComponent(r.shop_id)}">
-                    <i class="bi bi-shop"></i>查看我對這家店的筆記
+                    <i class="bi bi-shop" aria-hidden="true"></i>查看我對這家店的筆記
                 </a>
             </div>
         </div>`;
 }
 
-// 店家體驗的唯讀渲染。吃的是 coffee.shop_notes 的一列（不再是品鑑記錄），
-// 由店家頁使用。回傳空字串代表這份筆記還沒填任何體驗欄位。
+// 店家體驗的唯讀渲染，吃 shop_notes 的一列。空字串 = 這份筆記還沒填任何體驗欄位。
 function renderShopNoteSections(n) {
     if (!n) return '';
     const notesP = s => s ? `<p class="detail-tag-notes">${escapeHtml(s)}</p>` : '';
@@ -2901,7 +3345,7 @@ function renderShopNoteSections(n) {
         <span class="detail-eval-val">${escapeHtml(v)}</span></div>`;
     const section = (icon, label, body) => body
         ? `<div class="detail-tag-section">
-            <div class="detail-tag-section-title"><i class="bi ${icon}"></i>${escapeHtml(label)}</div>
+            <div class="detail-tag-section-title"><i class="bi ${icon}" aria-hidden="true"></i>${escapeHtml(label)}</div>
             ${body}</div>` : '';
 
     const ax = n.ambience_axes || {};
@@ -2970,7 +3414,7 @@ function renderDetailDefectsNotes(r, label = '瑕疵與備註', icon = 'bi-excla
     return `
         <div class="detail-eval-section">
             <h4 class="detail-eval-section-title">
-                <span class="eval-icon"><i class="bi ${icon}"></i></span>
+                <span class="eval-icon"><i class="bi ${icon}" aria-hidden="true"></i></span>
                 <span class="detail-eval-section-label">${escapeHtml(label)}</span>
             </h4>
             ${renderChipRow(defectsTags)}
@@ -3103,10 +3547,7 @@ function scoreDistribution(flat) {
 // recordDateIso 的月份（YYYY-MM）。visit_date / session_date 是純日期字串，直接取前 7 字；
 // fallback 的 created_at 是 UTC 時間戳，要換成裝置時區的月份，才和以 now 算出的「本月」一致。
 function recordMonthKey(r) {
-    const iso = recordDateIso(r) || '';
-    if (iso.length <= 10) return iso.slice(0, 7);
-    const d = new Date(iso);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return recordDateStr(r).slice(0, 7);
 }
 
 // 最近 12 個曆月（由舊到新，最後一個是 now 的月份），依 recordMonthKey 分組；
@@ -3216,6 +3657,20 @@ function formatShopLocation(location) {
         .trim();
 }
 
+// 風味色塊上的字用黑或白，看哪個對比高（柑橘的黃底配白字只有 2.1）。
+function flavorTextColor(hex) {
+    const [r, g, b] = [1, 3, 5].map(i => {
+        const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return 1.05 / (luminance + 0.05) >= 4.5 ? '#ffffff' : '#000000';
+}
+
+function flavorChipStyle(color) {
+    return `--ft-color:${color};--ft-fg:${flavorTextColor(color)}`;
+}
+
 function decodeFlavorMeta(id) {
     if (!id || typeof id !== 'string') return null;
     const l1Start = id.indexOf('__l1-');
@@ -3258,10 +3713,953 @@ function decodeFlavorMeta(id) {
     return null;
 }
 
-// ─── View: record form (沖煮 / 品鑑) ─────────────────────────────────────────
-async function viewForm(root, { mode, recordId, prefillShopId = null }) {
+// ─── 雷達圖（#24）與分享圖卡（#35） ──────────────────────────────────────────
+// 兩者共用 radarGeometry：詳情頁畫成 SVG，圖卡畫在 canvas 上，形狀一定一樣。
+const RADAR_LABELS = {
+    aroma: '香氣', flavor: '風味', cleanness: '清晰', acidity: '酸', sweetness: '甜', mouthfeel: '口感', aftertaste: '尾韻', balance: '平衡',
+};
+// 最低分 −1 畫在第一圈、不塌到中心；外圈至少到 2，分數更高就跟著放大到整數。
+const RADAR_MIN = -2;
+
+// values：recordAdjustments 的結果。有任何一項未判斷就回 null（形狀會誤導，不畫）。
+// top：和別筆疊圖時共用的最高分。
+function radarGeometry(values, { cx, cy, radius }, top = 2) {
+    const scores = adjustmentFields.map(f => values[f.key]);
+    if (scores.some(v => typeof v !== 'number')) return null;
+    const max = Math.ceil(Math.max(top, ...scores));
+    const at = (i, v) => {
+        const angle = (Math.PI * 2 * i) / adjustmentFields.length - Math.PI / 2;
+        const r = (radius * (v - RADAR_MIN)) / (max - RADAR_MIN);
+        return { x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) };
+    };
+    const ring = v => adjustmentFields.map((_, i) => at(i, v));
+    const levels = Array.from({ length: max - RADAR_MIN }, (_, i) => RADAR_MIN + 1 + i);
+    return {
+        rings: levels.map(v => ({ value: v, points: ring(v) })),
+        shape: scores.map((v, i) => at(i, v)),
+        labels: adjustmentFields.map((f, i) => {
+            const angle = (Math.PI * 2 * i) / adjustmentFields.length - Math.PI / 2;
+            return { text: RADAR_LABELS[f.key], x: cx + radius * 1.2 * Math.cos(angle), y: cy + radius * 1.15 * Math.sin(angle) };
+        }),
+    };
+}
+
+const radarPoints = points => points.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+function radarMarkup(mode, r) {
+    const values = recordAdjustments(mode, r);
+    const g = radarGeometry(values, { cx: 150, cy: 122, radius: 88 });
+    if (!g) return '';
+    const label = adjustmentFields.map(f => `${RADAR_LABELS[f.key]} ${formatAdjustment(values[f.key])}`).join('、');
+    const tier = scoreTier(r);
+    return `<svg class="radar${tier ? ` ${tier.cssClass}` : ''}" viewBox="0 0 300 244" role="img" aria-label="8 項評分雷達圖：${label}">
+        ${g.rings.map(({ value, points }) => `<polygon class="radar-ring${value === 0 ? ' is-zero' : ''}" points="${radarPoints(points)}"></polygon>`).join('')}
+        ${g.rings[g.rings.length - 1].points.map(p => `<line class="radar-ring" x1="150" y1="122" x2="${p.x.toFixed(1)}" y2="${p.y.toFixed(1)}"></line>`).join('')}
+        <polygon class="radar-shape" points="${radarPoints(g.shape)}"></polygon>
+        ${g.shape.map(p => `<circle class="radar-dot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.6"></circle>`).join('')}
+        ${g.labels.map(l => `<text class="radar-label" x="${l.x.toFixed(1)}" y="${l.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle">${l.text}</text>`).join('')}
+    </svg>`;
+}
+
+// 圖卡要畫的內容；缺的欄位是空字串或空陣列，畫的時候整塊略過。
+function shareCardModel(mode, r) {
+    const note = String(r.notes || '').replace(/\s+/g, ' ').trim();
+    const seen = new Map();
+    recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).forEach(m => { if (!seen.has(m.name)) seen.set(m.name, m); });
+    const bean = [r.origin, r.process, r.roast].filter(Boolean).join(' · ');
+    return {
+        title: deriveTitle({ ...r, _type: mode }),
+        type: TYPE_LABELS[mode],
+        shop: shopName(r.shop_id),
+        detail: mode === 'cupping' ? bean : (r.bean_name && r.item_ordered ? r.bean_name : ''),
+        date: fmtDate(recordDateIso({ ...r, _type: mode })),
+        score: typeof r.coe_total === 'number' ? r.coe_total.toFixed(1) : '',
+        tier: scoreTier(r),
+        values: recordAdjustments(mode, r),
+        flavors: [...seen.values()].slice(0, 5),
+        note: [...note].length > 40 ? `${[...note].slice(0, 40).join('')}…` : note,
+    };
+}
+
+const SHARE_SIZE = { width: 1080, height: 1350 };
+const SHARE_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif';
+
+// 一行放得下就原樣，放不下就截斷加「…」。
+function fitText(ctx, text, maxWidth) {
+    if (ctx.measureText(text).width <= maxWidth) return text;
+    const chars = [...text];
+    while (chars.length && ctx.measureText(`${chars.join('')}…`).width > maxWidth) chars.pop();
+    return `${chars.join('')}…`;
+}
+
+function wrapText(ctx, text, maxWidth, maxLines) {
+    const lines = [''];
+    for (const ch of text) {
+        if (ctx.measureText(lines[lines.length - 1] + ch).width > maxWidth) {
+            if (lines.length === maxLines) return [...lines.slice(0, -1), fitText(ctx, `${lines[maxLines - 1]}${ch}`, maxWidth)];
+            lines.push('');
+        }
+        lines[lines.length - 1] += ch;
+    }
+    return lines;
+}
+
+// 圖卡固定淺色：貼到哪裡都一樣。等級色從樣式表讀，不另外抄一份。
+function drawShareCard(ctx, m) {
+    const { width: W, height: H } = SHARE_SIZE;
+    const pad = 84;
+    const probe = document.createElement('span');
+    probe.className = m.tier.cssClass;
+    document.body.appendChild(probe);
+    const css = getComputedStyle(probe);
+    const tierBg = css.getPropertyValue('--tier-bg').trim();
+    const tierFg = css.getPropertyValue('--tier-fg').trim();
+    probe.remove();
+    // F 的底色太淡，線條與文字改用它的深色前景。
+    const ink = m.tier.id === 'f' ? tierFg : tierBg;
+    const font = (size, weight = 400) => { ctx.font = `${weight} ${size}px ${SHARE_FONT}`; };
+    const text = (s, x, y, color, align = 'left') => {
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.fillText(s, x, y);
+    };
+    const pill = (x, y, w, h, color) => {
+        // 不用 ctx.roundRect：Safari 15 沒有。
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x + h / 2, y + h / 2, h / 2, Math.PI / 2, -Math.PI / 2);
+        ctx.arc(x + w - h / 2, y + h / 2, h / 2, -Math.PI / 2, Math.PI / 2);
+        ctx.closePath();
+        ctx.fill();
+    };
+
+    ctx.fillStyle = '#f6f7f8';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = ink;
+    ctx.fillRect(0, 0, W, 16);
+    ctx.textBaseline = 'alphabetic';
+
+    font(34, 600);
+    text([m.type, m.date].filter(Boolean).join(' · '), pad, 118, '#5f6672');
+    font(66, 800);
+    const radar = radarGeometry(m.values, { cx: W / 2, cy: m.flavors.length || m.note ? 720 : 800, radius: 250 });
+    // 沒有雷達圖（早期的紀錄）就把分數放大放中間，不留一塊空白。
+    const scoreInMiddle = !radar;
+    const titleWidth = W - pad * 2 - (scoreInMiddle ? 0 : 300);
+    const titleLines = wrapText(ctx, m.title, titleWidth, 2);
+    titleLines.forEach((line, i) => text(line, pad, 208 + i * 78, '#111418'));
+    let y = 208 + (titleLines.length - 1) * 78;
+    font(36, 500);
+    for (const line of [m.shop, m.detail].filter(Boolean)) {
+        y += 56;
+        text(fitText(ctx, line, titleWidth), pad, y, '#4b5563');
+    }
+    font(scoreInMiddle ? 300 : 104, 800);
+    text(m.score, scoreInMiddle ? W / 2 : W - pad, scoreInMiddle ? 780 : 214, ink, scoreInMiddle ? 'center' : 'right');
+    font(36, 700);
+    const tierWidth = ctx.measureText(m.tier.name).width + 56;
+    const tierX = scoreInMiddle ? (W - tierWidth) / 2 : W - pad - tierWidth;
+    const tierY = scoreInMiddle ? 850 : 244;
+    pill(tierX, tierY, tierWidth, 62, tierBg);
+    text(m.tier.name, tierX + tierWidth / 2, tierY + 44, tierFg, 'center');
+
+    if (radar) {
+        const path = points => {
+            ctx.beginPath();
+            points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+            ctx.closePath();
+        };
+        for (const { value, points } of radar.rings) {
+            path(points);
+            ctx.strokeStyle = value === 0 ? '#9ca3af' : '#d9dde2';
+            ctx.lineWidth = value === 0 ? 3 : 2;
+            ctx.stroke();
+        }
+        path(radar.shape);
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = ink;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 6;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        font(32, 600);
+        radar.labels.forEach(l => text(l.text, l.x, l.y + 11, '#4b5563', 'center'));
+    }
+
+    // 風味一排（放不下的就不畫），置中。
+    font(34, 600);
+    const chips = [];
+    let used = 0;
+    for (const f of m.flavors) {
+        const w = ctx.measureText(f.name).width + 52;
+        if (used + w > W - pad * 2) break;
+        chips.push({ ...f, w });
+        used += w + 16;
+    }
+    let x = (W - (used - 16)) / 2;
+    for (const c of chips) {
+        pill(x, 1070, c.w, 62, c.color);
+        text(c.name, x + c.w / 2, 1113, flavorTextColor(c.color), 'center');
+        x += c.w + 16;
+    }
+
+    if (m.note) {
+        font(38, 400);
+        wrapText(ctx, `「${m.note}」`, W - pad * 2, 2).forEach((line, i) => text(line, W / 2, 1200 + i * 52, '#111418', 'center'));
+    }
+    font(26, 500);
+    text('Coffee Review', W / 2, H - 40, '#5f6672', 'center');
+}
+
+function shareCardBlob(mode, r, { withNote }) {
+    const canvas = Object.assign(document.createElement('canvas'), SHARE_SIZE);
+    const model = shareCardModel(mode, r);
+    drawShareCard(canvas.getContext('2d'), withNote ? model : { ...model, note: '' });
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(b => (b ? resolve(b) : reject(new Error('toBlob returned null'))), 'image/png');
+    });
+}
+
+// 先看到圖再決定要不要送出去。備註是寫給自己看的，預設不放上圖卡。
+// 圖在按「分享」之前就畫好：iOS 只有在點擊當下才准開分享選單，點了再畫會太晚。
+function openShareDialog(mode, r) {
+    const opener = document.activeElement;
+    const name = `coffee-review-${recordDateStr({ ...r, _type: mode }) || todayLocalIso()}.png`;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop-custom';
+    backdrop.innerHTML = `
+        <div class="modal-shell" role="dialog" aria-modal="true" aria-labelledby="share-title">
+            <header class="modal-header">
+                <h3 id="share-title">分享圖卡</h3>
+                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            </header>
+            <div class="modal-body">
+                <img class="share-preview" alt="圖卡預覽" width="${SHARE_SIZE.width}" height="${SHARE_SIZE.height}">
+                ${r.notes ? `<label class="share-note"><input type="checkbox" class="form-check-input" id="share-with-note">放上備註</label>` : ''}
+                <button type="button" class="btn btn-primary w-100" id="share-go" disabled>產生中…</button>
+            </div>
+        </div>`;
+    document.body.appendChild(backdrop);
+    document.body.classList.add('modal-open-custom');
+    const restoreBackground = inertBackground(backdrop);
+    const img = backdrop.querySelector('.share-preview');
+    const go = backdrop.querySelector('#share-go');
+    let file = null;
+    let drawSeq = 0;
+
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    function close() {
+        URL.revokeObjectURL(img.src);
+        backdrop.remove();
+        document.body.classList.remove('modal-open-custom');
+        document.removeEventListener('keydown', onKey);
+        restoreBackground();
+        if (opener?.isConnected) opener.focus?.();
+    }
+    const canShare = () => !!navigator.canShare?.({ files: [file] });
+    async function draw() {
+        const seq = ++drawSeq;
+        go.disabled = true;
+        try {
+            const withNote = !!backdrop.querySelector('#share-with-note')?.checked;
+            const blob = await shareCardBlob(mode, r, { withNote });
+            if (seq !== drawSeq || !backdrop.isConnected) return;
+            file = new File([blob], name, { type: 'image/png' });
+            URL.revokeObjectURL(img.src);
+            img.src = URL.createObjectURL(blob);
+            go.textContent = canShare() ? '分享' : '下載圖片';
+            go.disabled = false;
+        } catch (e) {
+            if (seq === drawSeq) showFailureToast('產生圖卡', e);
+        }
+    }
+    async function send() {
+        if (!canShare()) {
+            downloadFile(file, name);
+            showToast('圖卡已下載');
+            return;
+        }
+        try {
+            await navigator.share({ files: [file] });
+        } catch (e) {
+            // AbortError = 使用者自己關掉分享選單。其他情況（系統不准）改成下載。
+            if (e.name !== 'AbortError') downloadFile(file, name);
+        }
+    }
+    go.addEventListener('click', send);
+    backdrop.querySelector('#share-with-note')?.addEventListener('change', draw);
+    backdrop.querySelector('.modal-close').addEventListener('click', close);
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
+    document.addEventListener('keydown', onKey);
+    backdrop.querySelector('.modal-close').focus();
+    draw();
+}
+
+function downloadFile(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// ─── 風味練習（#/cards） ─────────────────────────────────────────────────────
+// 閃卡：先回想、再翻面、自評。間隔複習用固定的盒子（Leitner）：記得就往下一盒、隔更久再出現。
+// 進度只存在這台裝置。說明文字是自己寫的日常描述，不取自 SCA 風味輪或 WCR 詞典。
+const FLASHCARDS = [
+    ['檸檬', '風味', '尖而亮的酸，帶果皮的清香。', '切開檸檬，先聞皮、再聞果肉。'],
+    ['橘子', '風味', '圓一點的酸，甜味跟得很近。', '剝橘子時噴出來的皮油。'],
+    ['葡萄柚', '風味', '酸裡帶一點苦，尾巴乾爽。', '帶白膜的葡萄柚果肉。'],
+    ['草莓', '風味', '甜香明顯，像果醬。', '草莓果醬和新鮮草莓各聞一次，比較差別。'],
+    ['藍莓', '風味', '深色莓果的甜，帶一點酒感。', '壓碎的藍莓，或藍莓乾。'],
+    ['黑莓', '風味', '比藍莓更沉，酸和澀都多一點。', '黑莓或桑椹。'],
+    ['桃子', '風味', '軟的甜，香氣像絨毛。', '熟透的水蜜桃皮。'],
+    ['杏桃', '風味', '桃子加一點酸，口感偏厚。', '杏桃乾。'],
+    ['櫻桃', '風味', '深紅水果的甜，微微的杏仁味。', '新鮮櫻桃靠近核的地方。'],
+    ['鳳梨', '風味', '很亮的酸甜，容易聯想到發酵。', '熟鳳梨的心和外圈，比較酸度。'],
+    ['芒果', '風味', '濃厚的熱帶甜香，酸度低。', '熟芒果靠近皮的果肉。'],
+    ['百香果', '風味', '香氣衝、酸度高，一聞就認得。', '現挖的百香果汁。'],
+    ['茉莉', '風味', '輕的白花香，吐氣時最清楚。', '茉莉綠茶，放溫再聞。'],
+    ['玫瑰', '風味', '甜的花香，帶一點粉感。', '玫瑰花茶或玫瑰醬。'],
+    ['桂花', '風味', '花香裡有杏桃和蜂蜜。', '桂花釀。'],
+    ['蜂蜜', '風味', '柔和的甜，尾巴帶花香。', '同一匙蜂蜜，直接吃和泡溫水各一次。'],
+    ['焦糖', '風味', '糖加熱後的甜，帶一點苦。', '把白糖煮到琥珀色時的氣味。'],
+    ['黑糖', '風味', '比焦糖厚，像糖蜜。', '黑糖塊。'],
+    ['杏仁', '風味', '乾淨的堅果香，微甜。', '生杏仁和烤過的杏仁，比較差別。'],
+    ['榛果', '風味', '油脂感的堅果香，偏甜。', '烤榛果，或榛果醬。'],
+    ['花生', '風味', '厚實的烘烤堅果味。常見於烘焙不足時的生花生味。', '生花生和熟花生各一顆。'],
+    ['牛奶巧克力', '風味', '甜、奶、可可混在一起，苦味低。', '牛奶巧克力在舌面上慢慢化開。'],
+    ['黑巧克力', '風味', '可可的苦和一點果酸。', '70% 以上的黑巧克力。'],
+    ['肉桂', '風味', '溫暖的甜辛香。', '肉桂棒折斷的地方。'],
+    ['丁香', '風味', '強而集中的辛香，帶一點麻。', '一顆丁香就夠，靠近就聞得到。'],
+    ['胡椒', '風味', '乾的辛香，刺激鼻腔。', '現磨黑胡椒。'],
+    ['薄荷', '風味', '涼感比味道先到。', '揉過的薄荷葉。'],
+    ['茶感', '風味', '輕、乾淨，尾巴有一點收斂。', '沖得淡一點的紅茶。'],
+    ['青草', '風味', '剛割過的草味。太明顯時常是烘焙不足。', '折斷的草莖。'],
+    ['菸草味', '風味', '乾燥葉子的甜與煙燻感。', '未點燃的菸絲，或濃的普洱茶。'],
+    ['過萃', '沖煮問題', '苦、乾、澀留在舌頭後段。', '磨粗一點，或縮短時間。'],
+    ['萃取不足', '沖煮問題', '尖酸、鹹、空，尾韻很快就沒了。', '磨細一點，或拉長時間。'],
+    ['澀感', '口感', '嘴巴裡發乾、發皺。是觸感，不是味道。', '泡過久的紅茶，專心感覺臉頰內側。'],
+    ['酸和澀', '分辨', '酸讓口水變多，澀讓嘴巴變乾。', '檸檬水和濃紅茶輪流喝。'],
+    ['苦和澀', '分辨', '苦是舌頭嚐到的味道，澀是整個口腔的觸感。', '黑巧克力和沒熟的香蕉。'],
+    ['尾韻', '用語', '吞下之後留在嘴裡的味道，看長短，也看舒不舒服。', '吞下後默數，記下幾秒還嚐得到。'],
+    ['清晰度', '用語', '每個味道分得開，不混在一起。', '同一支豆放涼後再喝一次，看味道有沒有糊掉。'],
+    ['平衡', '用語', '沒有一項特別搶，合在一起舒服。', '喝完馬上問自己：最先想到的是哪一項？'],
+    ['悶蒸', '沖煮', '第一注少量的水，讓粉裡的氣體先跑掉，之後吃水才均勻。', '看粉床冒泡多不多；越新鮮的豆子冒越多。'],
+    ['粉水比', '沖煮', '粉和水的重量比。1:15 是 1 g 粉配 15 g 水，數字越大越淡。', '同一支豆沖 1:14 和 1:17，比較濃淡。'],
+    ['水洗', '處理法', '去掉果肉再乾燥，味道通常乾淨、酸比較亮。', '找同產區的水洗和日曬一起喝。'],
+    ['日曬', '處理法', '帶著果肉一起曬乾，甜感和果香較重。', '和水洗並排聞乾香，最容易分。'],
+    ['蜜處理', '處理法', '留一部分果膠去乾燥，介於水洗和日曬之間，甜感較明顯。', '留意甜感的厚度。'],
+    ['厭氧發酵', '處理法', '在缺氧的桶子裡發酵，香氣強烈，常有酒香或熱帶水果味。', '先聞再喝，比較香氣和味道差多少。'],
+].map(([front, topic, back, practice]) => ({ id: `term:${front}`, front, topic, back, practice }));
+
+const CARDS_KEY = 'coffee-review:cards';
+// 第 n 盒隔幾天再出現。0 = 還沒記住，今天就再來一次。
+const CARD_BOX_DAYS = [0, 1, 3, 7, 14, 30];
+const CARDS_PER_ROUND = 10;
+
+function localDayNumber(d = new Date()) {
+    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+}
+
+function loadCardProgress() {
+    try {
+        const v = JSON.parse(localStorage.getItem(CARDS_KEY));
+        return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveCardProgress(progress) {
+    try {
+        localStorage.setItem(CARDS_KEY, JSON.stringify(progress));
+    } catch { /* 存不了就只在這次有效 */ }
+}
+
+// 記得 → 下一盒；模糊 → 留在原盒、明天再來；忘了 → 回到第 0 盒，這一輪最後再出現一次。
+function gradeCard(entry, grade, today) {
+    const box = Number.isInteger(entry?.box) ? Math.min(Math.max(entry.box, 0), CARD_BOX_DAYS.length - 1) : 0;
+    if (grade === 'again') return { box: 0, due: today };
+    if (grade === 'hard') return { box, due: today + 1 };
+    const next = Math.min(box + 1, CARD_BOX_DAYS.length - 1);
+    return { box: next, due: today + CARD_BOX_DAYS[next] };
+}
+
+// 這一輪的卡：到期的先（越早到期越前面），不夠再補沒看過的。
+function pickCards(cards, progress, today, { limit = CARDS_PER_ROUND, random = Math.random } = {}) {
+    const seen = c => Number.isFinite(progress[c.id]?.due); // 存壞的當作沒看過
+    const due = cards.filter(c => seen(c) && progress[c.id].due <= today)
+        .sort((a, b) => progress[a.id].due - progress[b.id].due);
+    const fresh = cards.filter(c => !seen(c))
+        .map(card => ({ card, order: random() }))
+        .sort((a, b) => a.order - b.order)
+        .map(x => x.card);
+    return [...due, ...fresh].slice(0, limit);
+}
+
+// 用自己的記錄出題：看豆子資訊，回想當時記下的風味。沒有記風味的不出。
+function recordCards(records) {
+    return flattenSessionCups(records).flatMap(r => {
+        const names = [...new Set(recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).map(m => m.name))];
+        const title = r.bean_name || r.item_ordered;
+        if (!names.length || !title) return [];
+        const info = [r.origin, r.process, r.roast].filter(Boolean).join(' · ');
+        return [{
+            id: `rec:${r.id}`, front: title, topic: '我的記錄',
+            hint: [info, fmtDate(recordDateIso(r))].filter(Boolean).join(' · '),
+            back: names.join('、'), practice: r.notes || '', href: recordHref(r),
+        }];
+    });
+}
+
+const CARD_DECKS = [['terms', '咖啡詞彙'], ['records', '我的記錄']];
+
+function cardMarkup(card, flipped) {
+    const question = card.id.startsWith('rec:') ? '當時喝到哪些風味？' : card.topic === '風味' ? '這是什麼感覺？' : '是什麼意思？';
+    return `<article class="card flashcard" aria-live="polite">
+        <span class="flashcard-topic">${escapeHtml(card.topic)}</span>
+        <h3 class="flashcard-front">${escapeHtml(card.front)}</h3>
+        ${card.hint ? `<p class="flashcard-hint">${escapeHtml(card.hint)}</p>` : ''}
+        ${flipped ? `<div class="flashcard-back">
+            <p class="flashcard-answer">${escapeHtml(card.back)}</p>
+            ${card.practice ? `<p class="flashcard-practice"><i class="bi ${card.href ? 'bi-journal-text' : 'bi-cup-hot'}" aria-hidden="true"></i><span>${escapeHtml(card.practice)}</span></p>` : ''}
+            ${card.href ? `<a class="flashcard-link" href="${escapeHtml(card.href)}">看這筆記錄</a>` : ''}
+        </div>` : `<p class="flashcard-question">${question}</p>`}
+    </article>
+    ${flipped ? `<div class="flashcard-grades" role="group" aria-label="記得多少">
+        <button type="button" class="btn btn-outline-secondary" data-grade="again">忘了</button>
+        <button type="button" class="btn btn-outline-secondary" data-grade="hard">模糊</button>
+        <button type="button" class="btn btn-primary" data-grade="good">記得</button>
+    </div>` : '<button type="button" class="btn btn-primary flashcard-flip" id="card-flip">先想一下，再翻面</button>'}`;
+}
+
+// 還沒到期的裡面最早的那張是幾天後；沒有就是 null。
+function daysUntilNextCard(cards, progress, today) {
+    const days = cards.map(c => progress[c.id]?.due - today).filter(n => n > 0);
+    return days.length ? Math.min(...days) : null;
+}
+
+// decks.records 是 null = 記錄讀不到。
+function mountFlashcards(root, decks) {
+    let today = localDayNumber();
+    const progress = loadCardProgress();
+    const s = { deck: 'terms', queue: [], total: 0, done: 0, flipped: false };
+    const start = deck => {
+        today = localDayNumber(); // 開著過了午夜，換題組或再來一輪就用新的日期
+        s.deck = deck;
+        s.queue = pickCards(decks[deck] || [], progress, today);
+        s.total = s.queue.length;
+        s.done = 0;
+        s.flipped = false;
+    };
+    const emptyText = () => {
+        if (s.deck === 'records' && !decks.records) return '讀不到記錄，請重新整理再試一次。';
+        if (s.deck === 'records' && !decks.records.length) return '還沒有記過風味的記錄。評分時展開「香氣」或「風味」就能勾選。';
+        if (s.total) return `這一輪 ${s.total} 張都看完了。`;
+        return `今天沒有要複習的，下一張在 ${daysUntilNextCard(decks[s.deck], progress, today)} 天後。`;
+    };
+    const draw = focus => {
+        const card = s.queue[0];
+        const more = !card && pickCards(decks[s.deck] || [], progress, today).length > 0;
+        root.innerHTML = `${brewBackHeader('#/me', '風味練習')}
+            <div class="flashcard-bar">
+                <div class="stats-toggle" role="group" aria-label="題目來源">${CARD_DECKS.map(([id, label]) =>
+        `<button type="button" class="stats-toggle-btn" data-deck="${id}" aria-pressed="${id === s.deck}">${label}</button>`).join('')}</div>
+                ${s.total ? `<span class="flashcard-count">${s.done} / ${s.total}</span>` : ''}
+            </div>
+            ${card ? cardMarkup(card, s.flipped) : `<div class="empty-state">
+                <i class="bi ${s.total ? 'bi-check-circle' : 'bi-cup-hot'}" aria-hidden="true"></i><p>${emptyText()}</p>
+                ${more ? '<button type="button" class="btn btn-primary btn-sm" id="card-more">再來一輪</button>' : ''}
+            </div>`}`;
+        if (focus) root.querySelector(focus)?.focus();
+    };
+    // 監聽掛在這一次的容器上，重畫內容不會疊加。
+    root.onclick = e => {
+        const deck = e.target.closest('[data-deck]')?.dataset.deck;
+        if (deck) { start(deck); draw(`[data-deck="${deck}"]`); return; }
+        if (e.target.closest('#card-more')) { start(s.deck); draw('#card-flip'); return; }
+        if (e.target.closest('#card-flip')) { s.flipped = true; draw('[data-grade="good"]'); return; }
+        const grade = e.target.closest('[data-grade]')?.dataset.grade;
+        if (!grade) return;
+        const card = s.queue.shift();
+        progress[card.id] = gradeCard(progress[card.id], grade, localDayNumber());
+        saveCardProgress(progress);
+        if (grade === 'again') s.queue.push(card);
+        else s.done += 1;
+        s.flipped = false;
+        draw('#card-flip');
+    };
+    start('terms');
+    draw();
+}
+
+async function viewFlashcards(root) {
     if (renderAccessGate(root)) return;
     const isCurrent = captureRoute();
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
+    // 讀不到記錄時，咖啡詞彙照樣能練。
+    const records = await api.listRecords({ type: 'all', withSearch: true }).catch(e => {
+        console.error(e);
+        return null;
+    });
+    if (!isCurrent()) return;
+    const host = document.createElement('div');
+    root.replaceChildren(host);
+    mountFlashcards(host, { terms: FLASHCARDS, records: records && recordCards(records) });
+}
+
+// ─── View: 照著計劃沖 (#/plans/<id>/brew) ────────────────────────────────────
+// 時間一律由時間戳算，不靠計數：手機鎖屏或切走再回來，秒數還是對的。
+// t 秒時在哪一步；超過最後一步就是 done。
+function brewMoment(blocks, t) {
+    const index = blocks.findIndex(b => t < b.end);
+    if (index < 0) return { done: true, index: blocks.length, block: null, next: null, remaining: 0 };
+    const block = blocks[index];
+    return { done: false, index, block, next: blocks[index + 1] || null, remaining: Math.ceil(block.end - t) };
+}
+
+function createStopwatch(now = Date.now) {
+    let banked = 0;
+    let startedAt = null;
+    return {
+        get running() { return startedAt !== null; },
+        seconds: () => (banked + (startedAt === null ? 0 : now() - startedAt)) / 1000,
+        start() { startedAt ??= now(); },
+        pause() {
+            if (startedAt === null) return;
+            banked += now() - startedAt;
+            startedAt = null;
+        },
+        reset() {
+            banked = 0;
+            startedAt = null;
+        },
+    };
+}
+
+// 計劃結束後還在滴，讓使用者自己按停；忘了按就在這之後自動停。
+const BREW_OVERTIME_SECONDS = 600;
+
+function brewStepTitle(b) {
+    if (b.kind === 'wait') return '等待';
+    return b.bloom ? `悶蒸，注到 ${fmtGrams(b.cum)} g` : `注到 ${fmtGrams(b.cum)} g`;
+}
+
+function brewTimerMarkup(plan) {
+    return `${brewBackHeader(`#/plans/${enc(plan.id)}`, plan.name)}
+        <section class="card brew-timer" aria-label="沖煮計時">
+            <div class="brew-timer-clock" id="brew-clock" role="timer">0:00</div>
+            <div id="brew-now" aria-live="polite"></div>
+            <div class="brew-timer-count" id="brew-count"></div>
+            ${brewBarMarkup(plan.steps)}
+            <div class="brew-timer-track" aria-hidden="true"><span id="brew-progress"></span></div>
+            <p class="brew-timer-next" id="brew-next"></p>
+        </section>
+        <div class="brew-timer-actions">
+            <button type="button" class="btn btn-outline-secondary" id="brew-reset" disabled>重來</button>
+            <button type="button" class="btn btn-primary" id="brew-toggle">開始</button>
+        </div>
+        <a class="btn btn-outline-primary brew-timer-done" id="brew-done" hidden></a>`;
+}
+
+// 換步驟時的提醒：短震動＋一聲短音。裝置不支援就只有畫面。
+function createBrewCue() {
+    let audio = null;
+    return {
+        // 瀏覽器要求在使用者點擊時才能啟用聲音，所以由「開始」按鈕呼叫。
+        unlock() {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) audio ??= new Ctx();
+            audio?.resume?.();
+        },
+        play() {
+            navigator.vibrate?.(200);
+            if (!audio) return;
+            const osc = audio.createOscillator();
+            const gain = audio.createGain();
+            osc.frequency.value = 880;
+            gain.gain.setValueAtTime(0.2, audio.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.25);
+            osc.connect(gain).connect(audio.destination);
+            osc.start();
+            osc.stop(audio.currentTime + 0.25);
+        },
+        close() { audio?.close?.(); },
+    };
+}
+
+function mountBrewTimer(root, plan, { now = Date.now, cue = createBrewCue() } = {}) {
+    const blocks = planBlocks(plan.steps);
+    const { endSeconds } = planSummary(plan);
+    const watch = createStopwatch(now);
+    root.innerHTML = brewTimerMarkup(plan);
+    const $ = id => root.querySelector(`#${id}`);
+    let shownStep = null;
+    let timer = null;
+    let wakeLock = null;
+
+    // 沖煮時螢幕不要暗。切走時系統會自動放掉，回來要再要一次。
+    const keepAwake = async () => {
+        if (!watch.running || document.visibilityState !== 'visible') return;
+        try {
+            const lock = await navigator.wakeLock?.request('screen');
+            // 切到背景時系統已經放掉的那個不算數
+            const held = wakeLock && !wakeLock.released;
+            if (held || !watch.running) lock?.release(); // 等的時候已經暫停，或另一次先要到了
+            else wakeLock = lock;
+        } catch { /* 省電模式等情況會拒絕，計時照常 */ }
+    };
+    const stop = () => {
+        clearInterval(timer);
+        timer = null;
+        wakeLock?.release?.();
+        wakeLock = null;
+    };
+
+    const draw = () => {
+        const t = watch.seconds();
+        const m = brewMoment(blocks, t);
+        $('brew-clock').textContent = fmtClock(Math.floor(t));
+        $('brew-count').textContent = m.done ? '' : `${m.remaining} 秒`;
+        $('brew-progress').style.width = `${Math.min(100, (t / endSeconds) * 100)}%`;
+        if (shownStep !== m.index) {
+            const changed = shownStep !== null && watch.running;
+            shownStep = m.index;
+            const note = m.block && [m.block.temp != null ? `${fmtGrams(m.block.temp)}°C` : '', m.block.note].filter(Boolean).join(' · ');
+            $('brew-now').innerHTML = m.done
+                ? '<p class="brew-timer-step">完成</p>'
+                : `<p class="brew-timer-step">${escapeHtml(brewStepTitle(m.block))}</p>
+                    <p class="brew-timer-note">${m.block.kind === 'pour' ? `這一注 +${fmtGrams(m.block.inc)} g` : ''}${note ? `${m.block.kind === 'pour' ? ' · ' : ''}${escapeHtml(note)}` : ''}</p>`;
+            $('brew-next').textContent = m.done ? '' : m.next ? `接著：${brewStepTitle(m.next)}（${fmtClock(m.next.start)}）` : '接著：完成';
+            if (changed) cue.play();
+        }
+        const done = $('brew-done');
+        done.hidden = t < 1 || watch.running;
+        if (!done.hidden) {
+            done.href = `#/new/cupping?plan=${enc(plan.id)}&time=${Math.round(t)}`;
+            done.textContent = `記下這一杯（${fmtClock(Math.round(t))}）`;
+        }
+        $('brew-toggle').textContent = watch.running ? (m.done ? '滴完了，停止' : '暫停') : t > 0 ? '繼續' : '開始';
+        $('brew-reset').disabled = t === 0;
+    };
+    const pause = () => {
+        watch.pause();
+        stop();
+    };
+    const dispose = () => {
+        pause();
+        cue.close();
+        document.removeEventListener('visibilitychange', keepAwake);
+    };
+    const tick = () => {
+        if (watch.seconds() > endSeconds + BREW_OVERTIME_SECONDS) pause();
+        draw();
+    };
+
+    $('brew-toggle').addEventListener('click', () => {
+        if (watch.running) {
+            pause();
+        } else {
+            cue.unlock();
+            watch.start();
+            timer = setInterval(tick, 200);
+            keepAwake();
+        }
+        draw();
+    });
+    $('brew-reset').addEventListener('click', () => {
+        watch.reset();
+        stop();
+        shownStep = null;
+        draw();
+        $('brew-toggle').focus();
+    });
+    document.addEventListener('visibilitychange', keepAwake);
+    draw();
+    return { tick, dispose };
+}
+
+async function viewBrewTimer(root, id) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+    try {
+        const plan = await findBrewPlan(id);
+        if (!isCurrent()) return;
+        if (!plan) { viewNotFound(root); return; }
+        routeCleanup = mountBrewTimer(root, plan).dispose;
+    } catch (e) {
+        if (isCurrent()) brewLoadError(root, e);
+    }
+}
+
+// ─── View: 我的豆子 (#/beans、#/beans/<名稱>) ────────────────────────────────
+// 豆子沒有自己的資料表，用豆名把沖煮、品鑑、杯測的杯歸在一起；大小寫與多餘空白不算不同。
+function beanKey(name) {
+    return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function summarizeBeans(records) {
+    const map = new Map();
+    for (const r of flattenSessionCups(records)) {
+        const key = beanKey(r.bean_name);
+        if (!key) continue;
+        if (!map.has(key)) map.set(key, { key, rows: [] });
+        map.get(key).rows.push(r);
+    }
+    return [...map.values()].map(({ key, rows }) => {
+        const sorted = sortRecords(rows, 'date-desc');
+        const scored = rows.filter(r => typeof r.coe_total === 'number');
+        return {
+            key,
+            name: sorted[0].bean_name.trim(),
+            rows: sorted,
+            avgScore: scored.length ? scored.reduce((s, r) => s + r.coe_total, 0) / scored.length : null,
+            best: scored.length ? sortRecords(scored, 'score-desc')[0] : null,
+            info: ['origin', 'process', 'roast'].map(k => sorted.find(r => r[k])?.[k]).filter(Boolean).join(' · '),
+        };
+    }).sort((a, b) => compareByDateDesc(a.rows[0], b.rows[0]));
+}
+
+const beanHref = name => `#/beans/${enc(beanKey(name))}`;
+
+function beanRowMarkup(b) {
+    const tier = b.best ? scoreTier(b.best) : null;
+    return `<a class="record-card" href="${beanHref(b.name)}">
+        <div class="record-card-medal ${tier ? tier.cssClass : ''}">
+            <span class="record-card-medal-text">${tier ? tier.medal : '?'}</span>
+            <span class="record-card-medal-score">${b.best ? b.best.coe_total.toFixed(1) : '—'}</span>
+        </div>
+        <div class="record-card-body">
+            <div class="record-card-top"><span class="record-card-title">${escapeHtml(b.name)}</span></div>
+            <div class="record-card-meta">
+                <span>${b.rows.length} 筆</span>
+                ${b.avgScore !== null && b.rows.length > 1 ? `<span>平均 ${b.avgScore.toFixed(1)}</span>` : ''}
+                ${b.info ? `<span>${escapeHtml(b.info)}</span>` : ''}
+            </div>
+        </div>
+        <i class="bi bi-chevron-right record-card-chevron" aria-hidden="true"></i>
+    </a>`;
+}
+
+// 每一次怎麼沖、得幾分，分數高的在前。只有一次或都沒記參數就不列。
+function beanBrewsMarkup(rows) {
+    const brews = sortRecords(rows.filter(r => r._type === 'cupping' && (r.grind || r.water_temp || r.ratio || r.extraction_time)), 'score-desc');
+    if (brews.length < 2) return '';
+    const cell = v => `<td>${escapeHtml(v || '—')}</td>`;
+    return `<div class="card"><div class="card-body">
+        <h3 class="card-title"><i class="bi bi-sliders" aria-hidden="true"></i>參數與分數</h3>
+        <div class="bean-brews-wrap" tabindex="0" role="region" aria-label="參數與分數">
+            <table class="bean-brews">
+                <thead><tr><th scope="col">分數</th><th scope="col">方法</th><th scope="col">研磨</th><th scope="col">水溫</th><th scope="col">粉水比</th><th scope="col">時間</th></tr></thead>
+                <tbody>${brews.map(r => `<tr>
+                    <th scope="row"><a href="${recordHref(r)}">${formatCupScore(r)}</a></th>
+                    ${cell(r.method)}${cell(r.grind)}${cell(r.water_temp && `${r.water_temp}°C`)}${cell(r.ratio)}
+                    ${cell(/^\d+$/.test(r.extraction_time || '') ? fmtClock(Number(r.extraction_time)) : r.extraction_time)}
+                </tr>`).join('')}</tbody>
+            </table>
+        </div>
+    </div></div>`;
+}
+
+function beanDetailMarkup(b) {
+    const lastBrew = b.rows.find(r => r._type === 'cupping');
+    const bestBrew = b.best?._type === 'cupping' ? b.best : null;
+    const again = bestBrew || lastBrew;
+    return `${brewBackHeader('#/beans', b.name)}
+        <div class="card"><div class="card-body">
+            ${b.info ? `<p class="bean-info">${escapeHtml(b.info)}</p>` : ''}
+            <div class="shop-summary-grid">
+                <div class="shop-summary-stat"><span class="shop-summary-stat-num">${b.rows.length}</span><span class="shop-summary-stat-label">筆記錄</span></div>
+                <div class="shop-summary-stat"><span class="shop-summary-stat-num">${b.avgScore === null ? '—' : b.avgScore.toFixed(1)}</span><span class="shop-summary-stat-label">平均分數</span></div>
+                <div class="shop-summary-stat"><span class="shop-summary-stat-num">${b.best ? b.best.coe_total.toFixed(1) : '—'}</span><span class="shop-summary-stat-label">最高分</span></div>
+            </div>
+            ${again ? `<a class="btn btn-primary w-100" href="#/new/cupping?from=${enc(again.id)}">
+                <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>${bestBrew ? '照最高分那次再沖' : '照上次再沖'}</a>` : ''}
+        </div></div>
+        ${beanBrewsMarkup(b.rows)}
+        <h3 class="bp-section-title">全部記錄</h3>
+        <div class="records-list">${b.rows.map(r => renderRecordCard(r)).join('')}</div>`;
+}
+
+async function viewBeans(root, key = null) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
+    try {
+        const [records] = await Promise.all([api.listRecords({ type: 'all', withBrew: true }), refreshShopsCache()]);
+        if (!isCurrent()) return;
+        const beans = summarizeBeans(records);
+        if (key !== null) {
+            const bean = beans.find(b => b.key === beanKey(key));
+            if (bean) root.innerHTML = beanDetailMarkup(bean);
+            else viewNotFound(root);
+            return;
+        }
+        root.innerHTML = brewBackHeader('#/me', '我的豆子') + (beans.length
+            ? `<div class="records-list">${beans.map(beanRowMarkup).join('')}</div>`
+            : `<div class="empty-state"><i class="bi bi-inbox" aria-hidden="true"></i><p>記錄裡填了豆名，就會出現在這裡。</p>
+                <a class="btn btn-primary btn-sm" href="#/new">新增記錄</a></div>`);
+    } catch (e) {
+        if (isCurrent()) brewLoadError(root, e);
+    }
+}
+
+// ─── 口味偏好（我的數據） ────────────────────────────────────────────────────
+const TASTE_FIELDS = [['origin', '產地'], ['process', '處理法'], ['roast', '烘焙度']];
+// 只有一兩筆的平均會誤導，至少 3 筆才列。
+const TASTE_MIN = 3;
+
+function tastePreferences(flat, field) {
+    const groups = new Map();
+    for (const r of flat) {
+        const label = String(r[field] || '').trim();
+        if (!label || typeof r.coe_total !== 'number') continue;
+        const g = groups.get(label) || { label, sum: 0, count: 0 };
+        g.sum += r.coe_total;
+        g.count += 1;
+        groups.set(label, g);
+    }
+    const all = [...groups.values()].map(({ label, sum, count }) => ({ label, count, avg: sum / count }));
+    return {
+        rows: all.filter(g => g.count >= TASTE_MIN).sort((a, b) => b.avg - a.avg || b.count - a.count).slice(0, 6),
+        few: all.filter(g => g.count < TASTE_MIN).length,
+    };
+}
+
+function tasteMarkup(flat, field) {
+    const { rows, few } = tastePreferences(flat, field);
+    const toggle = TASTE_FIELDS.map(([id, label]) =>
+        `<button type="button" class="stats-toggle-btn" data-taste="${id}" aria-pressed="${id === field}">${label}</button>`).join('');
+    // 長條從 74 分（最低級）起算，差幾分才看得出來；數字照寫。
+    const width = avg => Math.min(100, Math.max(4, ((avg - 74) / 24) * 100));
+    return `<div class="card"><div class="card-body">
+        <h3 class="card-title"><i class="bi bi-heart" aria-hidden="true"></i>口味偏好</h3>
+        <div class="stats-toggle taste-toggle" role="group" aria-label="依什麼比較">${toggle}</div>
+        ${rows.length ? rows.map(g => `<div class="taste-row">
+            <span class="taste-label">${escapeHtml(g.label)}</span>
+            <span class="stats-dist-track"><span class="stats-dist-bar ${tierFromScore(g.avg).cssClass}" style="width: ${width(g.avg)}%"></span></span>
+            <span class="taste-avg">${g.avg.toFixed(1)}</span><span class="taste-count">${g.count} 筆</span>
+        </div>`).join('') : `<p class="stats-note">同一種至少要有 ${TASTE_MIN} 筆評分才會列出來。</p>`}
+        ${rows.length && few ? `<p class="stats-note mt-2 mb-0">另有 ${few} 種不到 ${TASTE_MIN} 筆，先不列。</p>` : ''}
+    </div></div>`;
+}
+
+function mountTaste(host, flat) {
+    const draw = (field, focus) => {
+        host.innerHTML = tasteMarkup(flat, field);
+        if (focus) host.querySelector(`[data-taste="${field}"]`).focus();
+    };
+    host.addEventListener('click', e => {
+        const field = e.target.closest('[data-taste]')?.dataset.taste;
+        if (field) draw(field, true);
+    });
+    draw('origin', false);
+}
+
+// ─── 匯出我的資料（設定） ────────────────────────────────────────────────────
+const CSV_COLUMNS = [
+    ['類型', r => TYPE_LABELS[r._type]], ['日期', r => recordDateStr(r)], ['店家', r => r.shop_name],
+    ['豆名', r => r.bean_name], ['品項', r => r.item_ordered], ['分數', r => r.coe_total],
+    ['等級', r => scoreTier(r)?.name], ['豆子類型', r => ({ single: '單品', blend: '配方豆' })[r.bean_type]],
+    ['產地', r => r.origin], ['處理法', r => r.process], ['配方', r => r.blend_composition], ['烘焙度', r => r.roast],
+    ['方法', r => r.method || r.brewing_method], ['研磨度', r => r.grind], ['水溫', r => r.water_temp],
+    ['粉水比', r => r.ratio], ['萃取秒數', r => r.extraction_time], ['沖煮計劃', r => r.brew_plan_name], ['價格', r => r.price],
+    ['風味', r => [...new Set(recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).map(m => m.name))].join('、')],
+    ['杯測場次', r => r.session_title], ['杯號', r => r.code], ['備註', r => r.notes],
+];
+
+// 試算表會把 = + - @ 開頭的格子當公式執行；文字前面加一個單引號就只是文字。數字不動。
+function csvCell(value) {
+    if (value === null || value === undefined) return '';
+    const text = typeof value === 'string' && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function exportCsv(data) {
+    const names = new Map(data.shops.map(s => [s.id, s.name]));
+    const rows = flattenSessionCups([
+        ...data.cupping_records.map(r => ({ ...r, _type: 'cupping' })),
+        ...data.tasting_records.map(r => ({ ...r, _type: 'tasting' })),
+        ...data.cupping_sessions.map(s => ({ ...s, _type: 'session', cups: data.cupping_session_cups.filter(c => c.session_id === s.id).sort((a, b) => a.position - b.position) })),
+    ]).map(r => ({ ...r, shop_name: names.get(r.shop_id) }));
+    const lines = [CSV_COLUMNS.map(([label]) => label), ...sortRecords(rows, 'date-desc').map(r => CSV_COLUMNS.map(([, get]) => get(r)))];
+    // 開頭的 BOM 讓 Excel 用 UTF-8 開，中文才不會變亂碼。
+    return `\ufeff${lines.map(l => l.map(csvCell).join(',')).join('\r\n')}\r\n`;
+}
+
+async function exportMyData(format, btn) {
+    btn.disabled = true;
+    try {
+        const data = await apiFetch('/api/export');
+        delete data.user_id;
+        const [body, type] = format === 'csv' ? [exportCsv(data), 'text/csv;charset=utf-8'] : [JSON.stringify(data, null, 2), 'application/json'];
+        downloadFile(new Blob([body], { type }), `coffee-review-${todayLocalIso()}.${format}`);
+        showToast('已匯出');
+    } catch (e) {
+        showFailureToast('匯出', e);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function exportRowMarkup() {
+    return `<div class="list-group-item account-row">
+        <div class="theme-row"><i class="bi bi-download" aria-hidden="true"></i><span>匯出我的資料</span>
+            <span class="export-actions">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-export="csv">CSV</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-export="json">JSON</button>
+            </span>
+        </div>
+        <p class="account-row-hint">CSV 用試算表開；JSON 是完整備份。</p>
+    </div>`;
+}
+
+// ─── View: record form (沖煮 / 品鑑) ─────────────────────────────────────────
+// 「再沖一次」與「記下這一杯」：帶入豆子與參數，評分與備註從空白開始。
+// 資料在掛表單之前就讀好，套用時不用等：否則晚到的回應會蓋掉使用者已經打的字。
+async function loadCuppingPrefill({ fromId, planId, seconds }) {
+    const [record, plan] = await Promise.all([
+        fromId ? api.getRecord('cupping', fromId) : null,
+        planId ? findBrewPlan(planId) : null,
+    ]);
+    return { record, plan, seconds };
+}
+
+function applyCuppingPrefill({ record, plan, seconds }) {
+    if (record) {
+        applyRecordToForm('cupping', { ...record, notes: null });
+        loadScoring(null);
+    }
+    if (plan) {
+        setFormBrewPlan(brewPlanRecordFields(plan));
+        const planned = planSummary(plan).endSeconds;
+        // 記錄上的參數是計劃當下的值；這次實際不一樣的寫在備註（docs/adr/0004）。
+        if (seconds && Math.abs(seconds - planned) >= 5) {
+            document.getElementById('f-notes').value = `實際 ${fmtClock(seconds)}（計劃 ${fmtClock(planned)}）`;
+        }
+    }
+    setCardExpanded(document.querySelector('[data-collapse-toggle="brewingParams"]'), true);
+}
+
+async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = null }) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+
+    const wantsPrefill = !!(prefill?.fromId || prefill?.planId);
+    let prefillData = null;
+    if (wantsPrefill) {
+        root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
+        const loading = loadCuppingPrefill(prefill).catch(e => {
+            if (isCurrent()) showFailureToast('帶入', e);
+            return null;
+        });
+        [prefillData] = await Promise.all([loading, refreshShopsCache()]);
+        if (!isCurrent()) return;
+    }
 
     // Mount the template
     const tpl = document.getElementById('tpl-form');
@@ -3274,9 +4672,15 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     setFormMode(mode);
     initAdjustmentWidget(mode);
     bindFormHandlers();
+    const formEl = document.querySelector('.record-form');
+    formEl.addEventListener('input', scheduleFormDraft);
+    formEl.addEventListener('click', scheduleFormDraft);
 
-    await refreshShopsCache();
+    const blank = formPayloadSnapshot(mode);
+    if (!wantsPrefill) await refreshShopsCache();
     if (!isCurrent() || state.currentForm !== form) return;
+    // 等店家清單時使用者可能已經開始填：那也算「有輸入」，不能當成表單原本的樣子。
+    const typedEarly = formPayloadSnapshot(mode) !== blank;
     populateShopSelect(document.getElementById('f-shop'), mode === 'tasting');
     applyShopPrefill(prefillShopId);
 
@@ -3301,8 +4705,95 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     } else {
         document.getElementById('f-save-label').textContent = '儲存';
         document.getElementById('f-delete').hidden = true;
+        if (prefillData) applyCuppingPrefill(prefillData);
     }
-    if (isCurrent() && state.currentForm === form) guardFormLeave(form);
+    if (!isCurrent() || state.currentForm !== form) return;
+    guardFormLeave(form);
+    if (typedEarly) {
+        formLeaveGuard.baseline = blank;
+        scheduleFormDraft();
+    }
+    if (!recordId) offerFormDraft(mode);
+}
+
+// ─── 表單暫存（沖煮 / 品鑑，#178） ───────────────────────────────────────────
+// 防的是 app 被系統關掉、分頁當掉：打到一半的內容留在這台裝置，下次開同一種表單時問要不要接著填。
+// 存檔成功、或自己選擇離開，就刪掉。店家筆記不在裡面。
+const DRAFT_PREFIX = 'coffee-review:unsaved:';
+let draftTimer = null;
+
+function readFormDraft(mode) {
+    try {
+        const d = JSON.parse(localStorage.getItem(DRAFT_PREFIX + mode));
+        return d && d.userId === currentUserId() && d.payload && typeof d.payload === 'object' ? d : null;
+    } catch {
+        return null;
+    }
+}
+
+function clearFormDraft(mode) {
+    clearTimeout(draftTimer);
+    try {
+        localStorage.removeItem(DRAFT_PREFIX + mode);
+    } catch { /* 沒得存就沒得刪 */ }
+}
+
+// 還沒回答要不要接著填舊的那份：這段時間不覆蓋、不刪掉它。
+const draftOfferOpen = () => !!document.querySelector('.draft-offer');
+
+function saveFormDraft() {
+    clearTimeout(draftTimer);
+    const form = formLeaveGuard?.form;
+    if (!form || !state.user || draftOfferOpen() || form.recordId || state.currentForm !== form || formPayloadSnapshot(form.mode) === formLeaveGuard.baseline) return;
+    try {
+        localStorage.setItem(DRAFT_PREFIX + form.mode,
+            JSON.stringify({ userId: currentUserId(), savedAt: Date.now(), payload: buildFormPayload(form.mode) }));
+    } catch { /* 存不了就跟以前一樣，只有離開提醒 */ }
+}
+
+function scheduleFormDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveFormDraft, 500);
+}
+
+// 「接著填」要套在全新的空白表單上：套在已經帶入別筆的表單，草稿裡空著的欄位會留下那一筆的值。
+let draftToRestore = null;
+
+function offerFormDraft(mode) {
+    const draft = readFormDraft(mode);
+    const restore = draftToRestore === mode;
+    draftToRestore = null;
+    if (!draft) return;
+    if (restore) {
+        applyRecordToForm(mode, draft.payload);
+        return;
+    }
+    const at = new Date(draft.savedAt);
+    const box = document.createElement('div');
+    box.className = 'card draft-offer';
+    box.innerHTML = `<p>有一份還沒存的${TYPE_LABELS[mode]}（${fmtDate(at.toISOString())} ${formatClockTime(at)}）</p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-draft="drop">不要了</button>
+            <button type="button" class="btn btn-sm btn-primary" data-draft="restore">接著填</button>
+        </div>`;
+    box.addEventListener('click', async e => {
+        const action = e.target.closest('[data-draft]')?.dataset.draft;
+        if (!action) return;
+        if (action === 'restore' && formHasUnsavedInput()) {
+            const ok = await confirmDialog({ title: '接著填', message: '會換掉你剛剛填的內容，確定嗎？', confirmText: '換掉' });
+            if (!ok || !box.isConnected) return;
+        }
+        box.remove();
+        if (action === 'restore') {
+            draftToRestore = mode;
+            formLeaveGuard = null; // 換掉現在的內容已經問過了
+            navigate(`/new/${mode}`);
+            return;
+        }
+        clearFormDraft(mode);
+        scheduleFormDraft();
+    });
+    document.querySelector('.record-form').prepend(box);
 }
 
 // ─── 離開提醒（沖煮 / 品鑑，#169） ──────────────────────────────────────────
@@ -3344,6 +4835,7 @@ async function askFormLeave(guard) {
     const ok = await confirmFormLeave();
     leavePromptOpen = false;
     if (formLeaveGuard !== guard) return false;
+    if (ok && !draftOfferOpen()) clearFormDraft(guard.form.mode);
     if (!ok && location.hash !== guard.hash) history.pushState(history.state, '', guard.hash);
     return ok;
 }
@@ -3361,6 +4853,7 @@ async function onLeaveLinkClick(e) {
     if (!(await askFormLeave(guard))) return;
     formLeaveGuard = null;
     // navigate：對話框開著時若已按上一頁到同一個 hash，就不會有 hashchange，得自己畫。
+    // eslint-disable-next-line local/guard-after-await -- 等的是使用者自己按「離開」
     navigate(target.slice(1));
 }
 
@@ -3373,6 +4866,7 @@ async function onHashChange() {
         if (!(await askFormLeave(guard))) return;
     }
     formLeaveGuard = null;
+    // eslint-disable-next-line local/guard-after-await -- 等的是使用者自己按「離開」，畫的是現在的網址
     renderRoute();
 }
 
@@ -3617,7 +5111,9 @@ function clearItemCats() {
 }
 
 // ─── Import existing bean (per shop) ─────────────────────────────────────────
+let importBeanSeq = 0;
 async function refreshImportBeanForShop(mode, shopId) {
+    const seq = ++importBeanSeq;
     const block = document.querySelector(`[data-import-bean="${mode}"]`);
     const sel = document.getElementById(`f-import-bean-${mode}`);
     if (!block || !sel) return;
@@ -3636,9 +5132,10 @@ async function refreshImportBeanForShop(mode, shopId) {
         beans = await apiFetch(`/api/shops/${enc(shopId)}/beans`);
     } catch (e) {
         console.warn('refreshImportBeanForShop failed:', e);
-        block.hidden = true;
+        if (seq === importBeanSeq) block.hidden = true;
         return;
     }
+    if (seq !== importBeanSeq) return; // 途中換了店家：較慢的那份不能混進來
 
     // Exclude the record being edited first — otherwise it could "claim" its
     // bean's signature in the dedupe pass below, hiding older duplicates and
@@ -3731,7 +5228,7 @@ function renderShopPickerLabel(triggerId, hiddenId) {
     labelEl.classList.remove('is-placeholder');
     const shop = state.shops.find(s => s.id === val);
     if (shop) {
-        const pin = shop.google_place_id ? '<i class="bi bi-geo-alt-fill"></i> ' : '';
+        const pin = shop.google_place_id ? '<i class="bi bi-geo-alt-fill" aria-hidden="true"></i> ' : '';
         const loc = shop.location ? ` · ${escapeHtml(shop.location)}` : '';
         labelEl.innerHTML = pin + escapeHtml(shop.name) + loc;
     } else {
@@ -3742,6 +5239,45 @@ function renderShopPickerLabel(triggerId, hiddenId) {
 
 function renderShopTriggerLabel() {
     renderShopPickerLabel('f-shop-trigger', 'f-shop');
+}
+
+// ─── 附近的店家（#154） ──────────────────────────────────────────────────────
+// 只有按了「找附近的店」才要位置。清單在裝置上排；送給 Google 的座標先四捨五入到約 100 公尺。
+function distanceMeters(a, b) {
+    const rad = d => (d * Math.PI) / 180;
+    const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+        + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+    return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function formatDistance(m) {
+    if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} 公尺`;
+    return `${m < 10_000 ? (m / 1000).toFixed(1) : Math.round(m / 1000)} 公里`;
+}
+
+const hasPosition = p => typeof p?.lat === 'number' && typeof p?.lng === 'number';
+
+// 有座標的依距離由近到遠；沒座標的維持原順序放最後。
+function sortByDistance(shops, here) {
+    return shops
+        .map(shop => ({ shop, meters: hasPosition(shop) ? distanceMeters(here, shop) : null }))
+        .sort((a, b) => (a.meters === null) - (b.meters === null) || (a.meters ?? 0) - (b.meters ?? 0));
+}
+
+function currentPosition() {
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+            reject(Object.assign(new Error('no geolocation'), { userMessage: '這個瀏覽器不支援定位' }));
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+            e => reject(Object.assign(new Error('geolocation failed', { cause: e }), {
+                userMessage: e.code === 1 ? '沒有取得定位權限，可以在瀏覽器設定裡開啟' : '抓不到目前位置，請再試一次',
+            })),
+            { timeout: 10_000, maximumAge: 60_000 },
+        );
+    });
 }
 
 // Searchable shop picker modal. Reuses the custom-modal idiom (see openNewRecordPicker)
@@ -3762,12 +5298,15 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
             <header class="modal-header">
                 <h3>選擇或新增店家</h3>
                 <button type="button" class="modal-close" aria-label="關閉">
-                    <i class="bi bi-x-lg"></i>
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
                 </button>
             </header>
             <div class="modal-body">
                 <input type="search" class="form-control shop-picker-search"
                        placeholder="搜尋店家；找不到會自動查 Google 地圖" autocomplete="off">
+                <button type="button" class="btn btn-sm btn-outline-secondary shop-picker-near">
+                    <i class="bi bi-geo-alt" aria-hidden="true"></i>找附近的店
+                </button>
                 <div class="shop-picker-list"></div>
                 <div class="shop-picker-google" hidden>
                     <div class="shop-picker-google-title">Google 地圖結果</div>
@@ -3783,12 +5322,16 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
     const searchEl = backdrop.querySelector('.shop-picker-search');
     const googleEl = backdrop.querySelector('.shop-picker-google');
     const googleListEl = backdrop.querySelector('.shop-picker-google-list');
+    const googleTitleEl = backdrop.querySelector('.shop-picker-google-title');
+    const nearBtn = backdrop.querySelector('.shop-picker-near');
 
     let googleTimer;
     let googleSeq = 0;          // 只有最新一次查詢的回應可以寫進 DOM
     let lastGoogleQuery = '';   // 同一個關鍵字不重複問 Google
     let googlePlaces = [];      // 目前顯示的候選，索引對應 data-idx
     let creating = false;       // 新增中就擋掉其他列，避免建出兩家店
+    let here = null;            // 按了「找附近的店」才有
+    let nearbyPlaces = null;    // 附近搜尋的結果；清空搜尋字時回到這份
 
     const onKey = e => { if (e.key === 'Escape') close(); };
     function close() {
@@ -3824,15 +5367,18 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         } else if (matches.length === 0) {
             html += '<div class="shop-picker-empty">找不到符合的店家。</div>';
         } else {
-            html += matches.map(s => {
+            const ordered = here ? sortByDistance(matches, here) : matches.map(shop => ({ shop, meters: null }));
+            html += ordered.map(({ shop: s, meters }) => {
+                const far = meters === null ? '' : `<span class="shop-picker-distance">${formatDistance(meters)}</span>`;
                 const sel = s.id === currentId ? ' selected' : '';
-                const pin = s.google_place_id ? '<i class="bi bi-geo-alt-fill"></i> ' : '';
+                const pin = s.google_place_id ? '<i class="bi bi-geo-alt-fill" aria-hidden="true"></i> ' : '';
                 const loc = s.location ? ` · ${escapeHtml(s.location)}` : '';
-                return `<button type="button" class="shop-picker-list-item${sel}" data-shop-id="${escapeHtml(s.id)}">${pin}${escapeHtml(s.name)}${loc}</button>`;
+                return `<button type="button" class="shop-picker-list-item${sel}" data-shop-id="${escapeHtml(s.id)}">${far}${pin}${escapeHtml(s.name)}${loc}</button>`;
             }).join('');
         }
         listEl.innerHTML = html;
         // 注意傳原始字串而不是 lower-case 過的 query：Places 要收使用者打的原文。
+        if (here && !q) { showNearby(); return; }
         scheduleGoogle(q, matches.length);
     };
 
@@ -3862,18 +5408,27 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }, 400);
     }
 
-    async function runGoogleSearch(query) {
+    async function runGoogleSearch(query, nearby = false) {
+        googleTitleEl.textContent = nearby ? '附近、還沒在清單裡的店' : 'Google 地圖結果';
         if (!isGoogleMapsReady()) {
             showGoogleNote('需先設定 Google Maps API key 才能從地圖新增店家。');
             return;
         }
         const seq = ++googleSeq;
         lastGoogleQuery = query;
-        showGoogleNote('<i class="bi bi-hourglass-split"></i> Google 搜尋中…');
+        showGoogleNote('<i class="bi bi-hourglass-split" aria-hidden="true"></i> Google 搜尋中…');
         try {
-            const places = await placesSearchText(query);
+            // 位置只用在「找附近的店」；自己打字搜尋時不送。
+            const places = await placesSearchText(query, nearby ? here : null);
+            // 附近的結果先記著：查的時候使用者去打字，清空後還要看得到。
+            if (nearby) nearbyPlaces = places || [];
             // 使用者已改字或關掉 modal → 這是過期回應，不能蓋掉現在的畫面。
-            if (seq !== googleSeq || !document.body.contains(backdrop)) return;
+            if (!document.body.contains(backdrop)) return;
+            if (seq !== googleSeq && !(nearby && !searchEl.value.trim())) return;
+            if (nearby) {
+                showNearby();
+                return;
+            }
             googlePlaces = places || [];
             renderGoogleResults();
         } catch (err) {
@@ -3884,9 +5439,11 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }
     }
 
-    function renderGoogleResults() {
+    function renderGoogleResults(nearby = false) {
         if (googlePlaces.length === 0) {
-            showGoogleNote('<i class="bi bi-inbox"></i> Google 地圖也找不到這家店。');
+            showGoogleNote(nearby
+                ? '附近沒有其他找得到的店。'
+                : '<i class="bi bi-inbox" aria-hidden="true"></i> Google 地圖也找不到這家店。');
             return;
         }
         googleListEl.innerHTML = googlePlaces.map((p, i) => {
@@ -3895,7 +5452,8 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
             return `
                 <button type="button" class="bf-option shop-picker-google-item" data-idx="${i}">
                     <div>
-                        <div class="bf-option-name">${escapeHtml(p.displayName || '')}${badge}</div>
+                        <div class="bf-option-name">${escapeHtml(p.displayName || '')}${badge}${here && hasPosition(p.location)
+                ? `<span class="shop-picker-distance">${formatDistance(distanceMeters(here, p.location))}</span>` : ''}</div>
                         <div class="bf-option-addr">${escapeHtml(p.formattedAddress || '')}</div>
                     </div>
                 </button>`;
@@ -3911,8 +5469,7 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         const known = state.shops.find(s => s.google_place_id === place.id);
         if (known) { pick(known.id); return; }
 
-        // location 是 Worker 攤平過的 { lat, lng } 純數字（Places REST 原本是
-        // { latitude, longitude }），所以這裡直接取值。
+        // location 是 Worker 攤平過的 { lat, lng }。
         const addrEl = btn.querySelector('.bf-option-addr');
         const addrText = addrEl ? addrEl.textContent : '';
         creating = true;
@@ -3948,7 +5505,36 @@ function openShopPicker({ currentId = '', allowEmpty = true, emptyLabel = '— �
         }
     }
 
+    function showNearby() {
+        hideGoogle();
+        if (!nearbyPlaces) return;
+        const known = new Set(state.shops.map(s => s.google_place_id));
+        googlePlaces = nearbyPlaces.filter(p => !known.has(p.id));
+        googleTitleEl.textContent = '附近、還沒在清單裡的店';
+        renderGoogleResults(true);
+    }
+
+    async function findNearby() {
+        nearBtn.disabled = true;
+        clearTimeout(googleTimer);
+        try {
+            const [found] = await Promise.all([currentPosition(), state.shopsLoaded ? null : refreshShopsCache()]);
+            if (!document.body.contains(backdrop)) return;
+            here = found;
+            nearbyPlaces = null;
+            searchEl.value = '';
+            renderList('');
+            listEl.scrollTop = 0;
+            if (isGoogleMapsReady()) await runGoogleSearch('咖啡店', true);
+        } catch (e) {
+            showFailureToast('定位', e);
+        } finally {
+            nearBtn.disabled = false;
+        }
+    }
+
     renderList('');
+    nearBtn.addEventListener('click', findNearby);
 
     searchEl.addEventListener('input', e => renderList(e.target.value.trim()));
     listEl.addEventListener('click', e => {
@@ -4136,7 +5722,7 @@ function adjustRowHtml(f) {
             </span>
             <button type="button" class="adjust-expand" aria-expanded="false"
                     aria-controls="adjust_body_${k}" aria-label="${label} 筆記">
-                <i class="bi bi-chevron-down"></i>
+                <i class="bi bi-chevron-down" aria-hidden="true"></i>
             </button>
         </div>
         <div class="adjust-body" id="adjust_body_${k}" hidden>
@@ -4249,7 +5835,7 @@ function updateAdjustSummary(key) {
         .map(m => `<span class="adjust-flavor-dot" style="--ft-color:${m.color}" title="${escapeHtml(m.name)}"></span>`)
         .join('');
     const hasNotes = !!item.notes.trim();
-    el.innerHTML = dots + (hasNotes ? '<i class="bi bi-journal-text adjust-note-icon" aria-label="有筆記"></i>' : '');
+    el.innerHTML = dots + (hasNotes ? '<i role="img" class="bi bi-journal-text adjust-note-icon" aria-label="有筆記"></i>' : '');
 }
 
 function renderScoreBar() {
@@ -4327,7 +5913,7 @@ function notesSlotHtml(textareaId, { rows = 2 } = {}) {
     return `<div class="notes-slot" data-notes-slot="${textareaId}">
         <button type="button" class="notes-toggle" data-notes-target="${textareaId}"
                 aria-controls="${bodyId}" aria-expanded="false">
-            <i class="bi bi-plus-circle"></i> 加上備註
+            <i class="bi bi-plus-circle" aria-hidden="true"></i> 加上備註
         </button>
         <div id="${bodyId}" class="notes-body" hidden>
             <label class="form-label" for="${textareaId}">備註:</label>
@@ -4373,7 +5959,7 @@ function defectsBodyHtml(word) {
         <div class="notes-slot" data-notes-slot="f-notes">
             <button type="button" class="notes-toggle" data-notes-target="f-notes"
                     aria-controls="f-notes-body" aria-expanded="false">
-                <i class="bi bi-plus-circle"></i> 加上最終備註
+                <i class="bi bi-plus-circle" aria-hidden="true"></i> 加上最終備註
             </button>
             <div id="f-notes-body" class="notes-body" hidden>
                 <label for="f-notes" class="form-label">最終備註</label>
@@ -4491,6 +6077,7 @@ function makeTag({ text, id, color, selected, onClick }) {
     tag.className = 'flavor-tag' + (selected ? ' selected' : '');
     tag.dataset.flavorId = id;
     tag.style.setProperty('--ft-color', color);
+    tag.style.setProperty('--ft-fg', flavorTextColor(color));
     tag.setAttribute('aria-pressed', selected ? 'true' : 'false');
     tag.innerText = text;
     tag.addEventListener('click', onClick);
@@ -4615,20 +6202,19 @@ function scaleRowHtml(axis) {
 function chipRowHtml(key, options, mode, withCustom = false) {
     return `<div class="tag-chip-row" data-tag-chips="${key}" data-tag-mode="${mode}">
         ${options.map(opt =>
-            `<button type="button" class="tag-chip" data-value="${escapeHtml(opt)}" aria-pressed="false">${escapeHtml(opt)}<i class="bi bi-check-circle-fill tag-chip-check"></i></button>`).join('')}
-        ${withCustom ? `<button type="button" class="tag-chip tag-chip-add" data-tag-add="${key}"><i class="bi bi-plus"></i>自訂</button>` : ''}
+            `<button type="button" class="tag-chip" data-value="${escapeHtml(opt)}" aria-pressed="false">${escapeHtml(opt)}<i class="bi bi-check-circle-fill tag-chip-check" aria-hidden="true"></i></button>`).join('')}
+        ${withCustom ? `<button type="button" class="tag-chip tag-chip-add" data-tag-add="${key}"><i class="bi bi-plus" aria-hidden="true"></i>自訂</button>` : ''}
     </div>`;
 }
 
 function sectionTitle(icon, label, multi = false) {
     return `<div class="tag-section-title">
-        <i class="bi ${icon}"></i><span>${escapeHtml(label)}</span>
+        <i class="bi ${icon}" aria-hidden="true"></i><span>${escapeHtml(label)}</span>
         ${multi ? '<span class="tag-multi-hint">可複選</span>' : ''}
     </div>`;
 }
 
-// 店家體驗編輯器（環境/設施/風格/材質/服務/餐點/飲料）。原本掛在品鑑表單裡，
-// 現在店家體驗屬於「我對這家店」而非「這次喝的那杯」，改由店家頁掛載。
+// 店家體驗編輯器：屬於「我對這家店」，不屬於某一次品鑑。店家頁和品鑑表單都會掛載。
 function initTagSections(root) {
     if (!root) return;
     root.innerHTML = `
@@ -4757,9 +6343,8 @@ function setScaleValue(key, val) {
 }
 
 // ─── 品鑑表單裡的店家筆記 ───────────────────────────────────────────────────
-// 品鑑一定綁店家，而店家體驗（環境 / 設施 / 服務⋯）存在 coffee.shop_notes。
-// 在表單就地掛一份編輯器：沒填過就展開讓使用者當場補，填過就收合，只提示以前
-// 記過什麼。存記錄時有改才寫回 —— 沒動過就不留一筆空筆記。
+// 品鑑一定綁店家，店家體驗存在 shop_notes。在表單就地掛一份編輯器：沒填過就展開，填過就收合。
+// 存記錄時有改才寫回，沒動過就不留一筆空筆記。
 const formShopNote = { shopId: null, baseline: null };
 
 // 初始收合狀態靠 class 設定（.collapse.show + 按鈕的 collapsed / aria）；
@@ -4806,7 +6391,7 @@ async function refreshFormShopNote(shopId) {
     }
     let note = null;
     try {
-        note = await api.getShopNote(shopId);
+        note = await api.getShopNote(shopId, { fresh: true });
     } catch (e) {
         console.warn('getShopNote failed:', e);
         card.hidden = true;
@@ -5039,7 +6624,7 @@ async function openBrewPlanPicker() {
         <div class="modal-shell brew-plan-sheet" role="dialog" aria-modal="true" aria-labelledby="brew-plan-sheet-title">
             <header class="modal-header">
                 <h3 id="brew-plan-sheet-title">依哪個計劃沖？</h3>
-                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg"></i></button>
+                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
             </header>
             <div class="modal-body">
                 <p class="brew-plan-sheet-hint">選了計劃，這筆記錄就照計劃當下的參數記下來。這次不一樣的地方寫在備註。</p>
@@ -5124,8 +6709,7 @@ function buildFormPayload(mode) {
         item_ordered: document.getElementById('f-item_ordered').value.trim() || null,
         bean_name: document.getElementById('f-tasting-bean').value.trim() || null,
         bean_type: getBeanType('tasting') || null,
-        // v5 起店家體驗（環境/設施/風格/材質/服務/餐點/飲料）不再存在品鑑記錄裡，
-        // 改存到 coffee.shop_notes（每人每店一筆）。
+        // 店家體驗不在品鑑記錄裡，存在 shop_notes（每人每店一筆）。
         notes: notes || null,
         schema_version: ev.schema_version,
         ...ev,
@@ -5193,6 +6777,7 @@ async function submitForm() {
     // 存檔期間使用者可能已離開：店家筆記送出前先快照，回來後不管還在不在都用快照存；
     // 也不把人從別頁拉回記錄頁。
     const stillHere = () => state.currentForm === form;
+    const keepOldDraft = draftOfferOpen(); // 存的是新的這筆，舊的那份還沒決定
     const noteSnapshot = snapshotFormShopNote();
     const saveNote = () => saveShopNoteSnapshot(noteSnapshot, { updateBaseline: stillHere() });
     try {
@@ -5205,6 +6790,7 @@ async function submitForm() {
             else showErrorToast('記錄已更新，但店家筆記沒存起來，請再存一次');
         } else {
             const created = await api.createRecord(mode, payload);
+            if (!keepOldDraft) clearFormDraft(mode);
             invalidateSuggestions();
             const noteSaved = await saveNote();
             // 接著就離開表單：筆記沒存成功的話編輯內容也跟著消失，得說清楚。
@@ -5223,7 +6809,8 @@ async function submitForm() {
 
 async function deleteCurrentRecord() {
     if (!state.currentForm || !state.currentForm.recordId) return;
-    const { mode, recordId } = state.currentForm;
+    const form = state.currentForm;
+    const { mode, recordId } = form;
     const display = mode === 'cupping'
         ? (document.getElementById('f-cupping-bean').value.trim() || '此沖煮記錄')
         : (document.getElementById('f-item_ordered').value.trim()
@@ -5239,7 +6826,7 @@ async function deleteCurrentRecord() {
     try {
         await api.deleteRecord(mode, recordId);
         showToast('✓ 已刪除');
-        navigate('/records');
+        if (state.currentForm === form) navigate('/records');
     } catch (e) {
         showFailureToast('刪除', e);
     }
@@ -5293,8 +6880,7 @@ function applyRecordToForm(mode, r) {
         set('f-tasting-bean', r.bean_name || '');
         // Legacy tasting rows have no bean_type — leave empty so the user picks one on edit.
         setBeanType('tasting', r.bean_type || '');
-        // 店家體驗欄位已搬到 shop_notes：不在記錄的 payload 裡，改由店家筆記卡
-        // 依 shop_id 自行載入（沒填過展開、填過收合）。
+        // 店家體驗由店家筆記卡依 shop_id 自行載入。
         refreshFormShopNote(shopSel.value);
     }
 
@@ -5390,8 +6976,8 @@ function writeCupToForm(c) {
     loadScoring(c);
 }
 
-// 由後往前逐杯 write → sync：補齊 key 集合（批次 upsert 需要每杯 key 一致）並正規化
-// jsonb key 順序（否則「只切分頁」也會被當成修改，自動暫存會多送一次），最後回到原本那一杯。
+// 由後往前逐杯 write → sync：每杯補成同一組 key、同樣的 key 順序，否則「只切分頁」也會被當成
+// 修改，自動暫存會多送一次。最後回到原本那一杯。
 // 呼叫前目前這杯要已經 sync 過（或 cups 是剛換上的整批資料）。
 function normalizeCups() {
     const f = state.currentForm;
@@ -5525,7 +7111,7 @@ function renderCupGrid() {
                        placeholder="${three ? '000' : `#${i + 1}`}"
                        ${three ? 'inputmode="numeric" pattern="[0-9]*" maxlength="3"' : 'maxlength="12"'}>
                 <button type="button" class="cup-grid-remove" data-cup-remove="${i}"
-                        aria-label="移除第 ${i + 1} 杯"><i class="bi bi-x"></i></button>
+                        aria-label="移除第 ${i + 1} 杯"><i class="bi bi-x" aria-hidden="true"></i></button>
             </div>
             ${beanChips}
         </div>`;
@@ -5627,7 +7213,7 @@ function renderRevealCardHead(cup, rank) {
         <span><span class="cup-code-badge">${escapeHtml(cup.code || '—')}</span></span>
         <span class="reveal-cup-medal ${scored ? tier.cssClass : 'is-empty'}">${scored ? `${tier.medal} ${formatCupScore(cup)}` : '未評分'}</span>
         <span class="reveal-cup-bean${cup.bean_name ? '' : ' is-placeholder'}">${escapeHtml(cup.bean_name || '未填豆名')}</span>
-        <i class="bi bi-chevron-down reveal-cup-caret"></i>`;
+        <i class="bi bi-chevron-down reveal-cup-caret" aria-hidden="true"></i>`;
 }
 
 function renderRevealCards() {
@@ -5874,7 +7460,7 @@ function closingAfterFailure(e) {
 
 // 'unsure' 時：場次還在 ② 才繼續暫存；已到 ③ 或已刪除 → 之後都不暫存。讀不到就維持 'unsure'。
 async function sessionStillScoring(form) {
-    const s = await api.getSession(form.id);
+    const s = await api.getSession(form.id, { fresh: true });
     if (form.closing === 'unsure') form.closing = s?.stage === 'scoring' ? false : true;
     return form.closing === false;
 }
@@ -5924,7 +7510,7 @@ function autosaveSession({ keepalive = false } = {}) {
 
 function renderSessionNotFound() {
     return `<div class="card"><div class="card-body">
-        <h3 class="card-title"><i class="bi bi-exclamation-circle"></i>找不到記錄</h3>
+        <h2 class="card-title"><i class="bi bi-exclamation-circle" aria-hidden="true"></i>找不到記錄</h2>
         <a class="btn btn-primary" href="#/records">回到記錄列表</a>
     </div></div>`;
 }
@@ -5934,7 +7520,7 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
     const isCurrent = captureRoute();
 
     // 先讀完資料才掛表單：載入中就能點的話，按儲存會把空白場次蓋回去。
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const form = state.currentForm = {
         mode: 'session',
         recordId: sessionId,
@@ -5953,12 +7539,12 @@ async function viewSessionForm(root, { sessionId = null } = {}) {
     let session;
     if (sessionId) {
         try {
-            session = await api.getSession(sessionId);
+            session = await api.getSession(sessionId, { fresh: true });
         } catch (e) {
             if (!isCurrent() || state.currentForm !== form) return;
             console.error(e);
             root.innerHTML = `<div class="empty-state error">
-                <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
             </div>`;
             return;
         }
@@ -6054,7 +7640,7 @@ async function deleteCurrentSession() {
     try {
         await queueSessionWrite(form, () => api.deleteSession(form.recordId));
         showToast('✓ 已刪除');
-        navigate('/records');
+        if (state.currentForm === form) navigate('/records');
     } catch (e) {
         form.closing = closingAfterFailure(e);
         showFailureToast('刪除', e);
@@ -6078,7 +7664,7 @@ function renderCupRanking(cups) {
 // ─── View: 杯測場次 detail (read-only) ───────────────────────────────────────
 async function viewSessionDetail(root, sessionId) {
     if (renderAccessGate(root)) return;
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     const isCurrent = captureRoute();
     try {
         const [, s] = await Promise.all([refreshShopsCache(), api.getSession(sessionId)]);
@@ -6088,7 +7674,7 @@ async function viewSessionDetail(root, sessionId) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
@@ -6099,7 +7685,7 @@ function renderSessionDetail(s) {
     return `
         <div class="detail-back-bar">
             <a class="detail-back-link" href="#/records">
-                <i class="bi bi-chevron-left"></i>返回記錄列表
+                <i class="bi bi-chevron-left" aria-hidden="true"></i>返回記錄列表
             </a>
             <span class="record-card-type-badge type-session">${TYPE_LABELS.session}</span>
         </div>
@@ -6108,21 +7694,21 @@ function renderSessionDetail(s) {
             <div class="card-body">
                 <h2 class="detail-title">${escapeHtml(sessionTitle(s))}</h2>
                 <div class="detail-meta">
-                    ${date ? `<span><i class="bi bi-calendar3"></i>${escapeHtml(date)}</span>` : ''}
-                    <span><i class="bi bi-cup"></i>${cups.length} 杯</span>
+                    ${date ? `<span><i class="bi bi-calendar3" aria-hidden="true"></i>${escapeHtml(date)}</span>` : ''}
+                    <span><i class="bi bi-cup" aria-hidden="true"></i>${cups.length} 杯</span>
                 </div>
                 ${s.notes ? `<p class="detail-eval-notes">${escapeHtml(s.notes)}</p>` : ''}
                 <a class="btn btn-outline-secondary btn-sm mt-2" href="#/session/${encodeURIComponent(s.id)}/edit">
                     ${s.stage && s.stage !== 'reveal'
-        ? '<i class="bi bi-play-fill me-1"></i>繼續杯測'
-        : '<i class="bi bi-pencil me-1"></i>編輯'}
+        ? '<i class="bi bi-play-fill me-1" aria-hidden="true"></i>繼續杯測'
+        : '<i class="bi bi-pencil me-1" aria-hidden="true"></i>編輯'}
                 </a>
             </div>
         </div>
 
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-trophy"></i>排名</h3>
+                <h3 class="card-title"><i class="bi bi-trophy" aria-hidden="true"></i>排名</h3>
                 ${renderCupRanking(cups)}
             </div>
         </div>
@@ -6147,11 +7733,12 @@ function renderSessionCupDetail(c) {
                         : tierBadgeHtml(null)}
                 </div>
                 ${shop ? `<div class="detail-meta">${shopLinkable
-                    ? `<a class="detail-meta-shop" href="#/shops/${c.shop_id}"><i class="bi bi-shop"></i>${escapeHtml(shop)}</a>`
-                    : `<span><i class="bi bi-shop"></i>${escapeHtml(shop)}</span>`}</div>` : ''}
+                    ? `<a class="detail-meta-shop" href="#/shops/${c.shop_id}"><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</a>`
+                    : `<span><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop)}</span>`}</div>` : ''}
                 ${rows.length ? `<dl class="detail-list">
                     ${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
                 </dl>` : ''}
+                ${radarMarkup('session_cup', c)}
                 ${renderDetailAdjustments('session_cup', c)}
                 ${renderDetailDefectsNotes(c)}
             </div>
@@ -6159,14 +7746,13 @@ function renderSessionCupDetail(c) {
 }
 
 // ─── Google Places 同步 ─────────────────────────────────────────────────────
-// coffee.shops 是 Google Places 的投影，快取的內容有保存期限：
+// shops 是 Google Places 的投影，快取的內容有保存期限：
 //
 //   * Places 內容（name / location / lat / lng）依條款最多快取 30 天
 //   * place_id 可永久保存，但 Google 建議超過 12 個月要 refresh 一次（id 會退役）
 //
-// 這裡只有一條路徑：用既有的 place_id 重抓完整 Place Details。它同時解掉兩件事
-// —— 內容被刷新，而且每跑一次就等於驗證了一次 place_id，所以 30 天的內容刷新
-// 已經涵蓋 12 個月的 id 健檢，不需要第二條程式路徑。
+// 用既有的 place_id 重抓完整 Place Details 就同時解掉兩件事：內容被刷新，也驗證了
+// 一次 place_id，所以不需要另一條 12 個月的檢查。
 const SHOP_CONTENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 // google_data_fetched_at 是由瀏覽器寫的（new Date().toISOString()），所以它是
@@ -6211,15 +7797,16 @@ async function fetchShopFromGoogle(shop) {
 // 手動按鈕：按了就同步，沒有確認 dialog。成功不特別通知（新資料會直接反映在
 // 畫面上），只有失敗才跳 toast。
 async function resyncShopFromGoogle(shop, btn) {
+    const isCurrent = captureRoute();
     const restore = btn ? btn.innerHTML : null;
     if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<i class="bi bi-arrow-repeat"></i>同步中…';
+        btn.innerHTML = '<i class="bi bi-arrow-repeat" aria-hidden="true"></i>同步中…';
     }
     try {
         await fetchShopFromGoogle(shop);
         await refreshShopsCache();
-        renderRoute();   // 重繪即是回饋：有變更就會直接看到
+        if (isCurrent()) renderRoute();   // 重繪即是回饋：有變更就會直接看到
     } catch (err) {
         if (btn) {
             btn.disabled = false;
@@ -6245,6 +7832,13 @@ async function refreshShopIfStale(shop) {
     }
 }
 
+// 平均分落在哪一級就用那一級的徽章（#64）；沒有評分過是灰色的「未評分」。
+function shopAverageMarkup(avg) {
+    // 先取到畫面上的一位小數再分級：82.97 顯示 83.0，就要是 83 分那一級。
+    const tier = tierFromScore(avg === null ? null : Number(avg.toFixed(1)));
+    return tierBadgeHtml(tier, tier ? `${tier.medal} ${avg.toFixed(1)}` : null);
+}
+
 // ─── View: shops list ───────────────────────────────────────────────────────
 async function viewShopsList(root) {
     if (renderAccessGate(root)) return;
@@ -6254,15 +7848,14 @@ async function viewShopsList(root) {
             <input type="search" class="form-control shops-search-input" id="shops-search"
                    placeholder="搜尋店名或位置…" autocomplete="off">
             <button type="button" class="btn btn-primary" id="shops-new">
-                <i class="bi bi-plus-lg me-1"></i>搜尋 / 新增店家
+                <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>搜尋 / 新增店家
             </button>
         </div>
         <div id="shops-grid" class="shops-grid">
-            <div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>
+            <div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>
         </div>`;
 
-    // 選到既有店家 = 使用者其實在「找店」，直接帶他去那家店的頁面；剛建立的才
-    // 維持原本的流程：重繪清單，順手問要不要記一筆。
+    // 選到既有店家 = 在找店，直接去那家店的頁面；剛建立的重繪清單，順手問要不要記一筆。
     const onShopPicked = (id, created) => {
         if (created) {
             renderRoute();
@@ -6278,7 +7871,7 @@ async function viewShopsList(root) {
     const renderGrid = (shops, stats) => {
         if (shops.length === 0) {
             grid.innerHTML = `<div class="empty-state">
-                <i class="bi bi-search"></i>沒有符合的店家
+                <i class="bi bi-search" aria-hidden="true"></i>沒有符合的店家
             </div>`;
             return;
         }
@@ -6288,16 +7881,16 @@ async function viewShopsList(root) {
             return `
             <a class="shop-card" href="#/shops/${s.id}">
                 <div class="shop-card-header">
-                    <i class="bi bi-shop shop-card-icon"></i>
+                    <i class="bi bi-shop shop-card-icon" aria-hidden="true"></i>
                     <span class="shop-card-name">${escapeHtml(s.name)}</span>
-                    ${s.google_place_id ? '<i class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}
+                    ${s.google_place_id ? '<i role="img" class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}
                 </div>
                 ${loc ? `<div class="shop-card-loc">${escapeHtml(loc)}</div>` : ''}
                 <div class="shop-card-stats">
-                    <span title="沖煮"><i class="bi bi-cup"></i>${st.cupping}</span>
-                    <span title="品鑑"><i class="bi bi-clipboard"></i>${st.tasting}</span>
-                    <span title="杯測"><i class="bi bi-grid-3x3-gap"></i>${st.sessionCup}</span>
-                    <span title="平均分數"><i class="bi bi-star"></i>${st.avgScore != null ? st.avgScore.toFixed(1) : '-'}</span>
+                    <span title="沖煮"><i class="bi bi-cup" aria-hidden="true"></i>${st.cupping}</span>
+                    <span title="品鑑"><i class="bi bi-clipboard" aria-hidden="true"></i>${st.tasting}</span>
+                    <span title="杯測"><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i>${st.sessionCup}</span>
+                    <span title="平均分數">${shopAverageMarkup(st.avgScore)}</span>
                 </div>
             </a>`;
         }).join('');
@@ -6317,10 +7910,10 @@ async function viewShopsList(root) {
         state.shopsLoaded = true;
         if (shops.length === 0) {
             grid.innerHTML = `<div class="empty-state">
-                <i class="bi bi-shop"></i>
+                <i class="bi bi-shop" aria-hidden="true"></i>
                 <p>還沒有店家</p>
                 <button type="button" class="btn btn-primary btn-sm" id="shops-new-inline">
-                    <i class="bi bi-plus-lg me-1"></i>新增第一個店家
+                    <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>新增第一個店家
                 </button>
             </div>`;
             document.getElementById('shops-new-inline')
@@ -6342,7 +7935,7 @@ async function viewShopsList(root) {
         console.error(e);
         if (!isCurrent()) return;
         grid.innerHTML =
-            `<div class="empty-state error"><i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次</div>`;
+            `<div class="empty-state error"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次</div>`;
     }
 }
 
@@ -6357,7 +7950,7 @@ function openNewRecordPicker(shop) {
             <header class="modal-header">
                 <h3 id="new-record-picker-title">新增記錄 — ${escapeHtml(shop.name)}</h3>
                 <button type="button" class="modal-close" aria-label="關閉">
-                    <i class="bi bi-x-lg"></i>
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
                 </button>
             </header>
             <div class="modal-body">
@@ -6393,9 +7986,9 @@ function renderShopSummaryCard(summary) {
         return `
             <div class="card">
                 <div class="card-body">
-                    <h3 class="card-title"><i class="bi bi-bar-chart-line"></i>統計摘要</h3>
+                    <h3 class="card-title"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>統計摘要</h3>
                     <div class="empty-state">
-                        <i class="bi bi-cup-hot"></i>
+                        <i class="bi bi-cup-hot" aria-hidden="true"></i>
                         <p>還沒有這家店的記錄</p>
                         <button type="button" class="btn btn-primary btn-sm" id="shop-summary-cta">新增第一筆品鑑</button>
                     </div>
@@ -6416,7 +8009,7 @@ function renderShopSummaryCard(summary) {
     };
 
     const flavorChips = topFlavors
-        .map(f => `<span class="detail-flavor-chip" style="--ft-color:${f.color}">${escapeHtml(f.name)} ×${f.count}</span>`)
+        .map(f => `<span class="detail-flavor-chip" style="${flavorChipStyle(f.color)}">${escapeHtml(f.name)} ×${f.count}</span>`)
         .join('');
 
     const recordsHtml = [scoreLink(highest, '最高'), scoreLink(lowest, '最低')].join('');
@@ -6424,7 +8017,7 @@ function renderShopSummaryCard(summary) {
     return `
         <div class="card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-bar-chart-line"></i>統計摘要</h3>
+                <h3 class="card-title"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>統計摘要</h3>
                 <div class="shop-summary-grid">
                     <div class="shop-summary-stat">
                         <span class="shop-summary-stat-num">${counts.total}</span>
@@ -6442,7 +8035,7 @@ function renderShopSummaryCard(summary) {
                 ${recordsHtml ? `<div class="shop-summary-records">${recordsHtml}</div>` : ''}
                 ${topFlavors.length ? `
                 <div class="shop-summary-flavors">
-                    <span class="shop-summary-sub-label"><i class="bi bi-tags"></i>常見風味</span>
+                    <span class="shop-summary-sub-label"><i class="bi bi-tags" aria-hidden="true"></i>常見風味</span>
                     <div class="detail-tag-row">${flavorChips}</div>
                 </div>` : ''}
             </div>
@@ -6457,14 +8050,14 @@ function renderShopNoteCard(note) {
         ? `<p class="shop-detail-intro">${escapeHtml(note.intro)}</p>` : '';
     const body = (intro || sections)
         ? intro + sections
-        : '<div class="empty-state"><i class="bi bi-journal-plus"></i><p>還沒有這家店的筆記</p></div>';
+        : '<div class="empty-state"><i class="bi bi-journal-plus" aria-hidden="true"></i><p>還沒有這家店的筆記</p></div>';
     return `
         <div class="card" id="shop-note-card">
             <div class="card-body">
                 <h3 class="card-title">
-                    <i class="bi bi-emoji-smile"></i>我的店家筆記
+                    <i class="bi bi-emoji-smile" aria-hidden="true"></i>我的店家筆記
                     <button type="button" class="btn btn-outline-secondary btn-sm ms-auto" id="shop-note-edit">
-                        <i class="bi bi-pencil"></i>${note ? '編輯' : '新增'}
+                        <i class="bi bi-pencil" aria-hidden="true"></i>${note ? '編輯' : '新增'}
                     </button>
                 </h3>
                 ${body}
@@ -6478,7 +8071,7 @@ function renderShopNoteEditor() {
     return `
         <div class="card" id="shop-note-card">
             <div class="card-body">
-                <h3 class="card-title"><i class="bi bi-emoji-smile"></i>我的店家筆記</h3>
+                <h3 class="card-title"><i class="bi bi-emoji-smile" aria-hidden="true"></i>我的店家筆記</h3>
                 <div class="mb-3">
                     <label class="form-label" for="sn-intro">介紹 / 備註</label>
                     <textarea class="form-control" id="sn-intro" rows="3"></textarea>
@@ -6487,7 +8080,7 @@ function renderShopNoteEditor() {
                 <div class="modal-actions mt-3">
                     <button type="button" class="btn btn-outline-secondary" id="shop-note-cancel">取消</button>
                     <button type="button" class="btn btn-primary" id="shop-note-save">
-                        <i class="bi bi-cloud-arrow-up me-1"></i>儲存
+                        <i class="bi bi-cloud-arrow-up me-1" aria-hidden="true"></i>儲存
                     </button>
                 </div>
             </div>
@@ -6546,9 +8139,19 @@ function applyShopNoteToEditor(note) {
     setNotes('sn-service-notes',  note.service_notes);
 }
 
+// 讀不到伺服器上的筆記就改看副本，但不給編輯：拿舊的去改，存檔會蓋掉較新的。
+async function loadShopNote(shopId) {
+    try {
+        return { note: await api.getShopNote(shopId, { fresh: true }), readOnly: false };
+    } catch {
+        return { note: await api.getShopNote(shopId), readOnly: true };
+    }
+}
+
 // 掛載唯讀卡並接上「編輯」；編輯完存檔後重新掛回唯讀卡，不整頁重繪。
-function mountShopNoteCard(host, shopId, note) {
+function mountShopNoteCard(host, shopId, note, { readOnly = false } = {}) {
     host.innerHTML = renderShopNoteCard(note);
+    document.getElementById('shop-note-edit').hidden = readOnly;
     document.getElementById('shop-note-edit').addEventListener('click', () => {
         host.innerHTML = renderShopNoteEditor();
         initTagSections(document.getElementById('shop-note-sections'));
@@ -6561,6 +8164,7 @@ function mountShopNoteCard(host, shopId, note) {
             try {
                 const saved = await api.upsertShopNote(shopId, buildShopNotePayload());
                 showToast('✓ 已儲存筆記');
+                if (!host.isConnected) return; // 存的時候已經換頁
                 mountShopNoteCard(host, shopId, saved);
             } catch (e) {
                 saveBtn.disabled = false;
@@ -6573,19 +8177,19 @@ function mountShopNoteCard(host, shopId, note) {
 async function viewShopDetail(root, shopId) {
     if (renderAccessGate(root)) return;
     const isCurrent = captureRoute();
-    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>讀取中…</div>';
     try {
-        const [fetched, allRecords, shopNote] = await Promise.all([
+        const [fetched, allRecords, { note: shopNote, readOnly: noteReadOnly }] = await Promise.all([
             api.getShop(shopId),
             api.listRecords({ type: 'all', withEvaluations: true, shopId }),
-            api.getShopNote(shopId),
+            loadShopNote(shopId),
         ]);
         if (!isCurrent()) return;
         // 杯測場次攤成單杯：豆源店家掛在杯上，連到這家店的每一杯各算一筆。
         const records = flattenSessionCups(allRecords).filter(r => r.shop_id === shopId);
         if (!fetched) {
             root.innerHTML = `<div class="card"><div class="card-body">
-                <h3 class="card-title"><i class="bi bi-exclamation-circle"></i>找不到店家</h3>
+                <h2 class="card-title"><i class="bi bi-exclamation-circle" aria-hidden="true"></i>找不到店家</h2>
                 <a class="btn btn-primary" href="#/shops">回到店家列表</a>
             </div></div>`;
             return;
@@ -6598,7 +8202,7 @@ async function viewShopDetail(root, shopId) {
         const mapsLink = shop.google_place_id
             ? `<a class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener noreferrer"
                   href="https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(shop.google_place_id)}">
-                <i class="bi bi-geo-alt"></i>在 Google Maps 開啟
+                <i class="bi bi-geo-alt" aria-hidden="true"></i>在 Google Maps 開啟
                </a>`
             : '';
 
@@ -6606,21 +8210,21 @@ async function viewShopDetail(root, shopId) {
             <div class="card">
                 <div class="card-body">
                     <div class="shop-detail-header">
-                        <h2 class="shop-detail-name"><i class="bi bi-shop"></i>${escapeHtml(shop.name)}${shop.google_place_id ? '<i class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}</h2>
+                        <h2 class="shop-detail-name"><i class="bi bi-shop" aria-hidden="true"></i>${escapeHtml(shop.name)}${shop.google_place_id ? '<i role="img" class="bi bi-geo-alt-fill shop-place-badge" title="已綁定 Google 地點" aria-label="已綁定 Google 地點"></i>' : ''}</h2>
                         <div class="shop-detail-actions">
                             <button type="button" class="btn btn-primary btn-sm" id="shop-new-record">
-                                <i class="bi bi-plus-lg"></i>新增記錄
+                                <i class="bi bi-plus-lg" aria-hidden="true"></i>新增記錄
                             </button>
                             ${mapsLink}
                             <button type="button" class="btn btn-outline-secondary btn-sm" id="shop-resync">
-                                <i class="bi bi-arrow-repeat"></i>從 Google 重新同步
+                                <i class="bi bi-arrow-repeat" aria-hidden="true"></i>從 Google 重新同步
                             </button>
                             <button type="button" class="btn btn-outline-danger btn-sm" id="shop-delete">
-                                <i class="bi bi-trash"></i>刪除
+                                <i class="bi bi-trash" aria-hidden="true"></i>刪除
                             </button>
                         </div>
                     </div>
-                    ${shop.location ? `<div class="shop-detail-loc"><i class="bi bi-geo-alt"></i>${escapeHtml(shop.location)}</div>` : ''}
+                    ${shop.location ? `<div class="shop-detail-loc"><i class="bi bi-geo-alt" aria-hidden="true"></i>${escapeHtml(shop.location)}</div>` : ''}
                 </div>
             </div>
 
@@ -6631,12 +8235,12 @@ async function viewShopDetail(root, shopId) {
             <div class="card">
                 <div class="card-body">
                     <h3 class="card-title">
-                        <i class="bi bi-collection"></i>相關記錄
+                        <i class="bi bi-collection" aria-hidden="true"></i>相關記錄
                         <span class="text-muted small ms-auto">${records.length} 筆</span>
                     </h3>
                     <div class="records-list">
                         ${records.length === 0
-                            ? `<div class="empty-state"><i class="bi bi-inbox"></i>還沒有相關記錄</div>`
+                            ? `<div class="empty-state"><i class="bi bi-inbox" aria-hidden="true"></i>還沒有相關記錄</div>`
                             : records.map(r => renderRecordCard(r)).join('')}
                     </div>
                 </div>
@@ -6650,9 +8254,9 @@ async function viewShopDetail(root, shopId) {
         // 店家的客觀欄位一律來自 Google Places，唯一的更新路徑就是重新同步。
         document.getElementById('shop-resync').addEventListener('click', e =>
             resyncShopFromGoogle(shop, e.currentTarget));
-        mountShopNoteCard(document.getElementById('shop-note-host'), shopId, shopNote);
+        mountShopNoteCard(document.getElementById('shop-note-host'), shopId, shopNote, { readOnly: noteReadOnly });
         document.getElementById('shop-delete').addEventListener('click', async () => {
-            // FK 已改成 RESTRICT：有記錄的店家 DB 會直接擋下，不再連坐刪除任何人的記錄。
+            // 有記錄的店家刪不掉（FK 是 RESTRICT），先在這裡說清楚原因。
             if (records.length > 0) {
                 showErrorToast(`「${shop.name}」還有 ${records.length} 筆記錄，請先刪掉記錄再刪店家`);
                 return;
@@ -6668,9 +8272,9 @@ async function viewShopDetail(root, shopId) {
                 await api.deleteShop(shopId);
                 await refreshShopsCache();
                 showToast('✓ 已刪除店家');
-                navigate('/shops');
+                if (isCurrent()) navigate('/shops');
             } catch (e) {
-                // 23503 = FK violation：別人（RLS 讓我們看不到）的記錄還連著這家店。
+                // 23503 = FK violation：別人的記錄還連著這家店（自己看不到別人的）。
                 if (e.code === '23503') {
                     showErrorToast('這家店還有其他人的記錄連著，無法刪除');
                 } else {
@@ -6682,13 +8286,13 @@ async function viewShopDetail(root, shopId) {
         console.error(e);
         if (!isCurrent()) return;
         root.innerHTML = `<div class="empty-state error">
-            <i class="bi bi-exclamation-triangle"></i>讀取失敗，請重新整理再試一次
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>讀取失敗，請重新整理再試一次
         </div>`;
     }
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────
-// 舊版的表單草稿存在 localStorage，功能移除後清掉，不讓舊資料永遠留著。
+// 清掉很早以前的草稿 key；現在的暫存用 DRAFT_PREFIX。
 function purgeLegacyDrafts() {
     try {
         const keys = [];
@@ -6705,9 +8309,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     ensureToastNode();
     if (!location.hash) location.hash = '#/records';
     const root = document.getElementById('app');
-    if (root) root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>載入中…</div>';
-    // 必須等 session 還原完才首次 render：RLS 收緊後 state.user 為 null 會被當成未登入，
-    // 提前 render 會讓已登入者開場看到「請先登入」。
+    if (root) root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split" aria-hidden="true"></i>載入中…</div>';
+    // 等知道是誰才畫第一頁，否則已登入的人會先看到「請先登入」。
     warmBoot();
     await initAuth();
     authBootstrapped = true;
@@ -6719,7 +8322,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // iOS 可能直接關掉背景的 PWA：切到背景時先把 ② 評分到一半的內容暫存起來。
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') autosaveSession({ keepalive: true });
+        if (document.visibilityState === 'hidden') saveFormDraft();
     });
+    // eslint-disable-next-line local/guard-after-await -- 開機後的第一次繪製
     renderRoute();
     bootRequests.clear(); // 第一頁沒用到的就丟掉，免得之後拿到舊資料
+    scheduleOfflineRefresh(3000);
+    window.addEventListener('online', onBackOnline);
 });

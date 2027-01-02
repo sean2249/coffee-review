@@ -4,6 +4,7 @@ import { requireAccess } from './lib/auth';
 import { withUser } from './lib/users';
 import { onError } from './lib/errors';
 import brewPlanRoutes from './routes/brew-plans';
+import exportRoutes from './routes/export';
 import placeRoutes from './routes/places';
 import recordRoutes from './routes/records';
 import sessionRoutes from './routes/sessions';
@@ -30,6 +31,7 @@ app.get('/api/me', (c) =>
 );
 
 app.route('/', brewPlanRoutes);
+app.route('/', exportRoutes);
 app.route('/', placeRoutes);
 app.route('/', recordRoutes);
 app.route('/', sessionRoutes);

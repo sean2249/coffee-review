@@ -2,8 +2,8 @@ import { badRequest } from './errors';
 import type { Row, Table } from './json';
 import { encodeJsonCols } from './json';
 
-// 手寫 SQL，所以值一律走 ? 佔位符綁定，欄位名一律來自 lib/columns.ts 的常數陣列
-// （永遠不會是前端字串）。舊碼有過 `(${ids.join(',')})` 這種字串拼接，不要重演。
+// 手寫 SQL：值一律走 ? 佔位符綁定，欄位名一律來自 lib/columns.ts 的常數陣列，
+// 永遠不會是前端送來的字串。
 
 export type Bind = string | number | null;
 
@@ -34,15 +34,18 @@ export function insertStatement(db: D1Database, table: Table, values: Row): D1Pr
         .bind(...(Object.values(values) as Bind[]));
 }
 
+// 用 [T] 包起來：T 只寫成 Table（不知道是哪一張）時也要求 user_id。
+type Scope<T extends Table> = [T] extends ['shops'] ? { id: string } : { id: string; user_id: string };
+
 /**
- * update ... where <scope> returning *。scope 一定包含擁有者條件——RLS 沒有了，
- * 這個 where 就是唯一的隔離。
+ * update ... where <scope> returning *。這個 where 就是使用者之間唯一的隔離，所以型別要求
+ * 有擁有者的表一定要給 user_id；只有共用的 shops 不用。
  */
-export function updateStatement(
+export function updateStatement<T extends Table>(
     db: D1Database,
-    table: Table,
+    table: T,
     values: Row,
-    scope: Row,
+    scope: Scope<T>,
 ): D1PreparedStatement {
     const cols = Object.keys(values);
     if (cols.length === 0) throw badRequest('nothing to update');

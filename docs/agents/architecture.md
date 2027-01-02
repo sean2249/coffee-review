@@ -10,13 +10,21 @@ section for the area you are about to change.
 | Route | View |
 |---|---|
 | `#/records` (default) | List with type + shop filters |
-| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable |
+| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable. `?shop=` prefills the shop; cupping also takes `?from=<record id>` (再沖) and `?plan=<id>` |
 | `#/cupping/<id>` / `#/tasting/<id>` | Read-only detail (no edit/delete UI) |
 | `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
 | `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
-| `#/me` | 設定 (code still says account): email card + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/me` | 設定 (code still says account): email card + 外觀 (theme, `public/theme.js`) + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/compare/<a>/<b>` | Two 沖煮 / 品鑑 records side by side (#28); `<a>` is `<type>-<id>`. Entry: 「比較」 on the records list |
+| `#/beans` / `#/beans/<name>` | 我的豆子: records grouped by normalized bean name (`beanKey`), brew settings vs score |
+| `#/plans/<id>/brew` | Brew timer for a plan; ends in `#/new/cupping?plan=<id>&time=<seconds>` |
+| `#/cards` | 風味練習: spaced flash cards (coffee terms, or the user's own records); progress is in localStorage |
 | `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
 | `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
+
+On each route change `announceRoute` sets `document.title` and the hidden `<h1 id="page-title">` and
+moves focus there, so screen readers announce the page. A new route needs a title in `pageTitle`.
+`e2e/a11y.spec.js` runs axe on every page and dialog: add new ones to its lists.
 
 Every data route is gated by `renderAccessGate(root)`: it renders the sign-in prompt when
 `state.user` is null and returns `true`, so the caller bails before issuing any query.
@@ -42,6 +50,9 @@ a missing row (matching the old `.maybeSingle()`), so app.js never handles statu
 literally cannot send them: `src/worker/lib/columns.ts` is a per-table write whitelist.
 `test/worker/` has a "can't see another user's data" case for every owned table; keep it
 that way.
+
+`GET /api/export` returns every owned table plus the shops they mention (設定 → 匯出).
+A new owned table goes in its `OWNED` list.
 
 ## 沖煮 / 品鑑 form and scoring
 
@@ -84,12 +95,13 @@ serve the other.
   `tierFromScore`). The 8 adjustment values use the same tiers for their colors
   (`adjustmentTier`: −1 F, 0 D, 0.5 C, 1 B, 1.5 A, 2 S, ≥ 2.5 SS).
 - On-screen wording: 分數 (never "CoE"); 「瑕疵」 only in 杯測. Field / code names
-  (`coe_total`, `coeState`, …) stay.
+  (`coe_total`, …) stay.
 - The 沖煮 / 品鑑 form no longer records 負面風味: no `defects` / `defects_tags` input, and
   the payload omits both (DB defaults). The form keeps 最終備註 in its own 「備註」 card. Old
   records' `defects` still show on the detail page as 「負面風味」.
 - Leaving a 沖煮 / 品鑑 form with input asks 「尚未儲存，確定離開？」 (`onHashChange` +
-  `beforeunload`); no drafts (#137).
+  `beforeunload`). A draft in localStorage (`saveFormDraft`, #178) covers the app being killed: the
+  next blank form of that type offers it. Saving or confirming to leave deletes it.
 
 
 ## 杯測場次 form and session save
@@ -163,8 +175,9 @@ independently.
 **Tier (徽章) colors.** The palette is `--t1-*` … `--t7-*` in `styles.css` `:root` (色調
 「深沉」 lightened by OKLCH L +0.08 and chroma ×0.75, author 2026-11-28; #173): `bg` (solid), `fg` (text on solid), `tint` (light background). The **tier
 palette** block right after it maps each `tier.cssClass` (`.t-f` … `.t-ss`) to `--tier-bg`,
-`--tier-fg`, `--tier-tint`, and for F (too pale to write with) `--tier-ink`; text on white or
-on the tint reads `var(--tier-ink, var(--tier-bg))`. Tiers in `totalScoreTiers` carry
+`--tier-fg`, `--tier-tint` and `--tier-ink` (the text color on white or on the tint: the solid
+color, except F, too pale to write with, and the dark theme, which sets its own `--t*-ink` and
+`--t*-tint`). Text on white or on the tint reads `var(--tier-ink, var(--tier-bg))`. Tiers in `totalScoreTiers` carry
 `cssClass` and `medal` (the letter), no color.
 
 The treatment depends on the place (#173): **solid** for the list badge, stats and the
@@ -184,12 +197,15 @@ Places that show a tier today (keep this list current):
 |---|---|---|
 | Records list card | `renderRecordCard` | `.record-card-medal` |
 | Advanced filter (等級) | `openFilterDrawer` | `.filter-tier-row .filter-chip` |
+| Shops list: average score (#64) | `shopAverageMarkup` | `.shop-card-stats .tier-badge` |
 | Stats: score distribution | `statsDistMarkup` | `.stats-dist-medal`, `.stats-dist-bar` |
 | 沖煮 / 品鑑 / 杯測 form score bar / panel | `renderScoreBar` | `#scoreBar.score-bar` |
 | 8 adjustment rows (form and detail) | `renderAdjustRow`, `renderDetailAdjustments` | `.adjust-item`, `.detail-adjust-row` |
 | 沖煮 / 品鑑 detail page | `renderRecordDetail` | `.tier-badge.is-tint` |
 | 杯測 form: collapsed cup score summary | `refreshSessionSummaries` | `#cup-score-summary` |
 | 杯測 detail: per-cup score, ranking | `renderSessionCupDetail`, `renderCupRanking` | `.session-cup-score`, `.cup-ranking-score` |
+| 雷達圖 (detail pages, #24) | `radarMarkup` | `.radar` |
+| Share card (canvas, #35) | `drawShareCard` | reads `--tier-bg` / `--tier-fg` from a probe element |
 | 杯測 reveal cards | `renderRevealCardHead` | `.reveal-cup-medal` |
 
 `tests/tier-palette.test.js` fails if a tier gets a color property, if `app.js` reads
@@ -203,6 +219,11 @@ The rendered colors are checked end to end: `e2e/tiers.spec.js` and `e2e/session
 palette written in #173.
 `tests/single-source.test.js` ties Bootstrap's danger variables (and `--bs-danger-rgb`'s
 numbers) to `--danger`.
+
+**Dark theme** (#33): `theme.js` (loaded before the CSS) sets `data-theme` on `<html>`;
+`:root[data-theme="dark"]` in `styles.css` only overrides tokens. A component with a hardcoded
+color breaks one of the two themes: use a token. Text on a flavor color uses
+`flavorTextColor` (`--ft-fg`). `e2e/theme.spec.js` checks WCAG AA on every page in both.
 
 ## Shop notes
 
@@ -228,14 +249,33 @@ from stored ids.
 **State** (`state` in app.js): in-memory only. `state.user` is `{ id, email }` from
 `/api/me` — Access's application token carries no name or avatar, so the account page is
 email-only. `state.shops` is a cache plus a `shopsLoaded` flag so that `shopName(id)`
-doesn't mislabel transient fetch failures as "已刪除店家". CoE selection lives in
-`coeState`; flavor-wheel selections in `wheelState` (keyed by container id —
+doesn't mislabel transient fetch failures as "已刪除店家". The scoring in progress lives in
+`adjustState`; flavor-wheel selections in `wheelState` (keyed by container id —
 `wheelState.clear()` on each route transition).
+
+## Offline copy
+
+`saveOfflineCopy` (app.js, #148) stores `GET /api/export` in the Cache API (`coffee-offline`,
+separate from the service worker's caches, which only clean up `coffee-review-*`). When `fetch`
+rejects, `apiFetch` answers GETs from it through `offlineAnswer`, in the Worker's shapes, and shows
+`#offline-bar`; writes fail with a message.
+
+- **A screen that edits reads with `{ fresh: true }`**, which never uses the copy: saving from an
+  old copy would overwrite newer data on the server. A new edit screen must do the same.
+- Refreshed a few seconds after boot when over an hour old or marked stale (every write marks it
+  before it is sent), and after writes. Stored only when the export's `user_id` is this tab's user.
+- Deleted after 7 days without a refresh, on sign-out (all tabs), at the first refresh after
+  another user signs in, and when a request from the open app finds the session expired. A visit
+  that Access redirects before `app.js` runs does not delete it.
+- Before the user is known, only `/api/me` is answered (`identityFromCopy`); the first online
+  response re-checks the identity. `onBackOnline` redraws read-only pages only.
+- A new GET endpoint that a read-only page needs gets a branch in `offlineAnswer`.
 
 ## Google Places proxy
 
 **Google Places** is proxied through `/api/places/*`; the key is a Worker secret and
 never reaches the browser. The Worker flattens the REST shapes (`displayName: {text}` →
 string, `location: {latitude, longitude}` → `{lat, lng}`) so app.js's accessors are
-unchanged. It is behind `requireAccess` plus a per-user rate limit — it is the only path
+unchanged. With `near` (找附近的店, #154) the search ranks by distance; the browser rounds the
+coordinates to about 100 m first and asks for the position only when the button is pressed. It is behind `requireAccess` plus a per-user rate limit — it is the only path
 that spends real money.

@@ -27,7 +27,7 @@ routes.get('/api/shops/:id/note', async (c) => {
     return c.json(rowToDto('shop_notes', row));
 });
 
-// 店家頁的「從這家店的沖煮記錄帶入豆款」。去重與排除當前記錄留在前端。
+// 記錄表單的「從此咖啡廳已記錄的豆子帶入」。去重與排除當前記錄在前端。
 routes.get('/api/shops/:id/beans', async (c) => {
     const { results } = await c.env.DB.prepare(
         `select id, bean_name, bean_type, origin, blend_composition, created_at
@@ -49,8 +49,7 @@ routes.post('/api/shops', async (c) => {
     return c.json(row, 201);
 });
 
-// 沒有擁有者條件是刻意的：店家共享，任何登入者都能更新——而更新的唯一路徑是
-// 「從 Google 重新同步」，寫進去的值來自 Places API 而非使用者輸入（同舊的 RLS policy）。
+// 店家是所有登入者共用的，所以沒有擁有者條件。
 routes.patch('/api/shops/:id', async (c) => {
     const values = pick('shops', await readJson(c), SHOP_UPDATE_COLS);
     values.updated_at = nowIso();
