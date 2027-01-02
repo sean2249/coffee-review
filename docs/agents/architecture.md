@@ -15,6 +15,7 @@ section for the area you are about to change.
 | `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
 | `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
 | `#/me` | 設定 (code still says account): email card + 外觀 (theme, `public/theme.js`) + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/compare/<a>/<b>` | Two 沖煮 / 品鑑 records side by side (#28); `<a>` is `<type>-<id>`. Entry: 「比較」 on the records list |
 | `#/beans` / `#/beans/<name>` | 我的豆子: records grouped by normalized bean name (`beanKey`), brew settings vs score |
 | `#/plans/<id>/brew` | Brew timer for a plan; ends in `#/new/cupping?plan=<id>&time=<seconds>` |
 | `#/cards` | 風味練習: spaced flash cards (coffee terms, or the user's own records); progress is in localStorage |
@@ -95,7 +96,8 @@ serve the other.
   the payload omits both (DB defaults). The form keeps 最終備註 in its own 「備註」 card. Old
   records' `defects` still show on the detail page as 「負面風味」.
 - Leaving a 沖煮 / 品鑑 form with input asks 「尚未儲存，確定離開？」 (`onHashChange` +
-  `beforeunload`); no drafts (#137).
+  `beforeunload`). A draft in localStorage (`saveFormDraft`, #178) covers the app being killed: the
+  next blank form of that type offers it. Saving or confirming to leave deletes it.
 
 
 ## 杯測場次 form and session save
@@ -191,6 +193,7 @@ Places that show a tier today (keep this list current):
 |---|---|---|
 | Records list card | `renderRecordCard` | `.record-card-medal` |
 | Advanced filter (等級) | `openFilterDrawer` | `.filter-tier-row .filter-chip` |
+| Shops list: average score (#64) | `shopAverageMarkup` | `.shop-card-stats .tier-badge` |
 | Stats: score distribution | `statsDistMarkup` | `.stats-dist-medal`, `.stats-dist-bar` |
 | 沖煮 / 品鑑 / 杯測 form score bar / panel | `renderScoreBar` | `#scoreBar.score-bar` |
 | 8 adjustment rows (form and detail) | `renderAdjustRow`, `renderDetailAdjustments` | `.adjust-item`, `.detail-adjust-row` |
