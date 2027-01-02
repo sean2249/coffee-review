@@ -15,10 +15,10 @@
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"
-          integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM" crossorigin="anonymous">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css"
-          integrity="sha384-Ay26V7L8bsJTsX9Sxclnvsn+hkdiwRnrjZJXqKmkIDobPgIIWBOVguEcQQLDuhfN" crossorigin="anonymous">
+    <!-- Bootstrap 與圖示放在 vendor/（npm run vendor 產生），不連外部 CDN -->
+    <link rel="preload" href="vendor/icons.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="vendor/bootstrap.min.css">
+    <link rel="stylesheet" href="vendor/icons.css">
     <link rel="stylesheet" href="styles.css">
 </head>
 
@@ -74,7 +74,7 @@
                     <button type="button"
                             class="card-title card-title-collapsible collapsed"
                             id="form-shop-note-toggle"
-                            data-bs-toggle="collapse" data-bs-target="#formShopNote"
+                            data-collapse-toggle="formShopNote"
                             aria-expanded="false" aria-controls="formShopNote">
                         <i class="bi bi-emoji-smile"></i>
                         <span>我的店家筆記</span>
@@ -183,7 +183,7 @@
                 <div class="card-body">
                     <button type="button"
                             class="card-title card-title-collapsible collapsed"
-                            data-bs-toggle="collapse" data-bs-target="#brewingParams"
+                            data-collapse-toggle="brewingParams"
                             aria-expanded="false" aria-controls="brewingParams">
                         <i class="bi bi-sliders"></i>
                         <span>沖煮參數</span>
@@ -523,8 +523,6 @@
         </form>
     </template>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"
-            integrity="sha384-geWF76RCwLtnZ8qwWowPQNguL3RmwHVBC9FhGdlKrxdiJJigb/j/68SIy3Te4Bkz" crossorigin="anonymous"></script>
     <script src="app.js"></script>
     <script>
         // 本機開發（localhost）不用 service worker：快取會讓預覽拿到舊的 app.js。

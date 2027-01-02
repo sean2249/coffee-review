@@ -87,7 +87,9 @@ PWA-installable. All UI text is Traditional Chinese — keep it that way when ed
 
 - **No build, no framework.** `public/app.js` and `public/sw.js` are classic scripts, not
   modules, although `package.json` sets `"type": "module"` (ESLint's per-file overrides set
-  `sourceType: 'script'`). Bootstrap 5.3 and Bootstrap Icons come from jsDelivr. The app
+  `sourceType: 'script'`). Bootstrap's CSS and the used Bootstrap Icons
+  are vendored in `public/vendor/` (`npm run vendor`; rerun after adding an icon); Bootstrap's
+  JS is not loaded. The app
   calls `/api/*` on its own origin: no base URL, no CORS, no credential in the browser. The
   Worker (`src/worker/`, Hono) uses hand-written SQL against D1, no ORM; wrangler's esbuild
   at deploy time is the only build.
