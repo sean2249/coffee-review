@@ -67,7 +67,7 @@ export default [
         },
     },
     {
-        files: ['public/app.js'],
+        files: ['public/app.js', 'public/theme.js'],
         languageOptions: {
             ecmaVersion: 'latest',
             sourceType: 'script',

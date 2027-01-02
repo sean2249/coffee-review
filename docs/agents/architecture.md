@@ -14,7 +14,7 @@ section for the area you are about to change.
 | `#/cupping/<id>` / `#/tasting/<id>` | Read-only detail (no edit/delete UI) |
 | `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
 | `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
-| `#/me` | 設定 (code still says account): email card + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/me` | 設定 (code still says account): email card + 外觀 (theme, `public/theme.js`) + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
 | `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
 | `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
 
@@ -163,8 +163,9 @@ independently.
 **Tier (徽章) colors.** The palette is `--t1-*` … `--t7-*` in `styles.css` `:root` (色調
 「深沉」 lightened by OKLCH L +0.08 and chroma ×0.75, author 2026-11-28; #173): `bg` (solid), `fg` (text on solid), `tint` (light background). The **tier
 palette** block right after it maps each `tier.cssClass` (`.t-f` … `.t-ss`) to `--tier-bg`,
-`--tier-fg`, `--tier-tint`, and for F (too pale to write with) `--tier-ink`; text on white or
-on the tint reads `var(--tier-ink, var(--tier-bg))`. Tiers in `totalScoreTiers` carry
+`--tier-fg`, `--tier-tint` and `--tier-ink` (the text color on white or on the tint: the solid
+color, except F, too pale to write with, and the dark theme, which sets its own `--t*-ink` and
+`--t*-tint`). Text on white or on the tint reads `var(--tier-ink, var(--tier-bg))`. Tiers in `totalScoreTiers` carry
 `cssClass` and `medal` (the letter), no color.
 
 The treatment depends on the place (#173): **solid** for the list badge, stats and the
@@ -203,6 +204,11 @@ The rendered colors are checked end to end: `e2e/tiers.spec.js` and `e2e/session
 palette written in #173.
 `tests/single-source.test.js` ties Bootstrap's danger variables (and `--bs-danger-rgb`'s
 numbers) to `--danger`.
+
+**Dark theme** (#33): `theme.js` (loaded before the CSS) sets `data-theme` on `<html>`;
+`:root[data-theme="dark"]` in `styles.css` only overrides tokens. A component with a hardcoded
+color breaks one of the two themes: use a token. Text on a flavor color uses
+`flavorTextColor` (`--ft-fg`). `e2e/theme.spec.js` checks WCAG AA on every page in both.
 
 ## Shop notes
 
