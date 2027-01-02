@@ -107,7 +107,7 @@ PWA-installable. All UI text is Traditional Chinese — keep it that way when ed
   request 503s**, deliberately, so nothing ever runs unowned. Once `ACCESS_AUD` is set,
   `DEV_USER_EMAIL` is ignored by an explicit code check.
 - **PWA**: `public/sw.js` is network-first for navigations (so an expired Access session can
-  redirect to login), stale-while-revalidate for the app shell, and passes same-origin
+  redirect to login) and for every other same-origin file, and passes same-origin
   `/api/*` and `/cdn-cgi/*` straight through (`shouldBypass`). Anything that changes
   `APP_SHELL` or app-shell URLs bumps `VERSION` at its top. On localhost the page registers
   no service worker (and removes a leftover one) so previews never serve a stale `app.js`;
@@ -145,7 +145,13 @@ Area details live in `docs/agents/architecture.md`. Read its section before chan
   adjustment levels, flavor colors, type names), plus every place that shows a tier.
 - **Shop notes**, **Flavor wheel**, **State**, **Google Places proxy**.
 
-Review-time rules are in `CODING_STANDARDS.md`.
+Review-time rules are in `CODING_STANDARDS.md`. Mistakes that kept coming back are checked by
+machine: `eslint-rules/`, `tests/guardrails.test.js`, `test/worker/schema.test.ts`. Found a new one?
+Add a check there instead of a sentence here.
+
+**Comments** say why the code is the way it is today, when names, types and tests can't. No history
+(git has it), no narration of what the next line does. A rule a comment asks the reader to follow
+belongs in a type or a check.
 
 ## Conventions
 

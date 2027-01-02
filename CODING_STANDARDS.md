@@ -49,6 +49,18 @@ the reset value.
 Why: after viewing an old 杯測 cup, `adjustState.legacyCup` stayed set, and the next
 new 沖煮 form opened with all 8 rows disabled (#183).
 
+## Work after an `await` belongs to the page that started it
+
+After an `await` the user may be on another page. `local/guard-after-await` (ESLint) stops
+`navigate()`, `renderRoute()` and `root.innerHTML =` without a check in between; the reviewer looks
+at the rest: writing into a form, mounting a widget, appending to a list, and two overlapping
+requests where the older one answers last.
+
+Check: a test leaves the page (or starts a second request) before the first response arrives, and
+sees the new page untouched.
+
+Why: PRs #6, #58, #138 and #192 each fixed one more case of this.
+
 ## UI changes match the issue's design source and the author's decisions
 
 A diff that changes what the user sees matches the issue's 「設計來源」 line as amended

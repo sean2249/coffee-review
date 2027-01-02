@@ -3,7 +3,7 @@
 //   • 同源的頁面與檔案（含 vendor/）: network-first，離線才用快取
 //   • /api/* 與 /cdn-cgi/*: pass-through, always go to network
 
-const VERSION = 'v48';
+const VERSION = 'v49';
 const CACHE = `coffee-review-${VERSION}`;
 
 const APP_SHELL = [
@@ -41,9 +41,8 @@ self.addEventListener('activate', event => {
     );
 });
 
-// API 與 Cloudflare Access 的端點一律不進快取。這比舊的 Supabase 規則更要緊：
-// Access 的 session 過期時 /api/* 會被 302 導去登入頁，下面的 handler 會把跟隨
-// 重導後那個 200 的 HTML 登入頁存到 /api/records 底下，之後永遠回錯的東西。
+// API 與 Cloudflare Access 的端點一律不進快取：session 過期時 /api/* 會被導去登入頁，
+// 快取起來的話之後永遠回那份 HTML。
 function shouldBypass(url) {
     if (url.origin !== self.location.origin) return false;
     if (url.pathname.startsWith('/api/')) return true;

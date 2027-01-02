@@ -9,7 +9,7 @@ import { badRequest, notFound, readJson } from '../lib/errors';
 
 const routes = new Hono<AppEnv>();
 
-// 場次 + 內嵌的杯（依 position 排好）。找不到回 200 null，對應原本的 maybeSingle()。
+// 場次 + 內嵌的杯（依 position 排好）。找不到（含別人的）回 200 null。
 routes.get('/api/sessions/:id', async (c) => {
     const id = c.req.param('id');
     const userId = c.get('userId');
@@ -31,8 +31,7 @@ routes.get('/api/sessions/:id', async (c) => {
  * 杯的寫法是「整批刪光、整批重插」，包在一個 D1 batch（= 一個隱含交易）裡。
  * SQLite 沒有 deferrable constraint，所以逐列 upsert 會在 A<->B 互換編號時撞到
  * unique(session_id, code)；刪光之後、插入之前不存在任何編號，這個問題就不存在。
- * 它同時涵蓋了舊版那個 `.not('id','in',…)` 步驟要處理的情況——上次存到一半寫進去、
- * 之後又被移除的杯。
+ * 之前存過、這次被移除的杯也一併清掉。
  */
 routes.put('/api/sessions/:id', async (c) => {
     const id = c.req.param('id');
@@ -40,8 +39,7 @@ routes.put('/api/sessions/:id', async (c) => {
     const body = (await readJson(c)) as { session?: unknown; cups?: unknown };
     if (!Array.isArray(body.cups) || body.cups.length === 0) throw badRequest('cups must be a non-empty array');
 
-    // 先驗編號再碰 DB：唯一使用者碰得到的碰撞在這裡就擋掉，錯誤碼沿用 23505，
-    // 前端既有的處理不用改。大小寫敏感，與原本的 unique 一致。
+    // 先驗編號再碰 DB：重複在這裡就擋掉，錯誤碼和 DB 的 unique 一樣是 23505。大小寫敏感。
     const codes = new Set<string>();
     for (const cup of body.cups as Record<string, unknown>[]) {
         const code = typeof cup.code === 'string' ? cup.code.trim() : '';

@@ -29,6 +29,11 @@
     --accent-tint: rgba(14, 77, 77, 0.10);
     --accent-fg: #ffffff;
 
+    /* 表單的儲存鈕 */
+    --save: #475569;
+    --save-hover: #334155;
+    --save-fg: #ffffff;
+
     /* 疊在卡片上的淡底、對話框遮罩 */
     --overlay-1: rgba(0, 0, 0, 0.035);
     --overlay-2: rgba(0, 0, 0, 0.06);
@@ -38,6 +43,7 @@
     --shadow-sm: 0 1px 2px rgba(17, 20, 24, 0.05);
     --shadow-md: 0 2px 8px rgba(17, 20, 24, 0.06);
     --shadow-lg: 0 8px 24px rgba(17, 20, 24, 0.10);
+    --shadow-up: 0 -2px 12px rgba(17, 20, 24, 0.04);
 
     /* Radius */
     --radius-sm: 0.25rem;
@@ -156,6 +162,7 @@
     --type-session-fg: #b5a9ee;
 
     --adj-none: #5a626b;
+    --flavor-ring: rgba(255, 255, 255, 0.35);
 
     --bs-body-bg: var(--bg-card);
     --bs-body-color: var(--text-primary);
@@ -165,7 +172,7 @@
 /* 焙烤、巧克力這類深色風味在深色卡片上會糊掉：加一圈淡淡的亮框 */
 :root[data-theme="dark"] .flavor-tag.selected,
 :root[data-theme="dark"] .detail-flavor-chip,
-:root[data-theme="dark"] .adjust-flavor-dot { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+:root[data-theme="dark"] .adjust-flavor-dot { box-shadow: 0 0 0 1px var(--flavor-ring); }
 
 /* ───── Tier palette ─────────────────────────────────────────────────── */
 /* 等級（徽章）顏色的唯一對照表：JS 只給 tier.cssClass，元件一律讀 --tier-bg / --tier-fg /
@@ -223,7 +230,7 @@ body {
     display: flex;
     background: var(--bg-card);
     border-top: 1px solid var(--border);
-    box-shadow: 0 -2px 12px rgba(17, 20, 24, 0.04);
+    box-shadow: var(--shadow-up);
     z-index: 1000;
 }
 .tabbar-btn {
@@ -377,10 +384,8 @@ button.card-title {
     --bs-btn-disabled-color: var(--accent);
     --bs-btn-disabled-border-color: var(--accent);
 }
-.btn-info { background-color: #475569; border-color: #475569; color: #fff; }
-.btn-info:hover { background-color: #334155; border-color: #334155; color: #fff; }
-.btn-success { background-color: #3a7a5a; border-color: #3a7a5a; }
-.btn-success:hover { background-color: #2e6448; border-color: #2e6448; }
+.btn-info { background-color: var(--save); border-color: var(--save); color: var(--save-fg); }
+.btn-info:hover { background-color: var(--save-hover); border-color: var(--save-hover); color: var(--save-fg); }
 .btn-outline-secondary { color: var(--text-secondary); border-color: var(--border-strong); }
 .btn-outline-secondary:hover { background-color: var(--bg-soft); color: var(--text-primary); border-color: var(--border-strong); }
 .btn-danger {
@@ -846,7 +851,6 @@ button.card-title {
     flex-shrink: 0;
 }
 
-
 /* ───── Flavor wheel ───────────────────────────────────────────────────── */
 .flavor-wheel {
     display: flex;
@@ -889,7 +893,7 @@ button.card-title {
     user-select: none;
 }
 .flavor-tag:hover { background-color: var(--bg-muted-hover); transform: translateY(-1px); }
-.flavor-tag.selected { background-color: var(--ft-color); color: var(--ft-fg, #ffffff); }
+.flavor-tag.selected { background-color: var(--ft-color); color: var(--ft-fg); }
 
 /* ───── 品鑑表單裡的店家筆記 ───────────────────────────────────────────── */
 /* Bootstrap 的 .card 設了 display:flex，會蓋掉瀏覽器內建的 [hidden]。 */
@@ -1193,7 +1197,6 @@ button.card-title {
     outline: none;
     box-shadow: 0 0 0 3px var(--accent-tint);
 }
-
 
 /* ───── Notes slot ─────────────────────────────────────────────────────── */
 .notes-slot .notes-toggle {
@@ -1515,18 +1518,6 @@ body.modal-open-custom { overflow: hidden; }
 hr { border-color: var(--border); opacity: 0.7; }
 ::selection { background-color: var(--accent-tint); color: var(--text-primary); }
 
-.cloud-warning-msg {
-    background: var(--bg-soft);
-    border-radius: var(--radius-sm);
-    padding: 0.85rem 1rem;
-    font-size: 0.85rem;
-    color: var(--text-secondary);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    margin: 0;
-    font-family: inherit;
-}
-
 .toast-msg {
     position: fixed;
     bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom, 0px) + 1rem);
@@ -1653,7 +1644,7 @@ hr { border-color: var(--border); opacity: 0.7; }
     padding: 0.2rem 0.65rem;
     border-radius: 999px;
     background: var(--ft-color, var(--accent));
-    color: var(--ft-fg, #ffffff);
+    color: var(--ft-fg);
     font-size: 0.82rem;
     font-weight: 500;
 }
@@ -1894,10 +1885,6 @@ hr { border-color: var(--border); opacity: 0.7; }
 .account-card { max-width: 22rem; margin: 2rem auto; }
 /* 全域 .card-title 是 flex，text-center 管不到 */
 .account-card .card-title { justify-content: center; }
-.account-avatar {
-    width: 5rem; height: 5rem; border-radius: 50%;
-    object-fit: cover; margin-bottom: 0.75rem;
-}
 .account-avatar-placeholder {
     font-size: 4rem; color: var(--text-muted); line-height: 1;
     display: block; margin-bottom: 0.5rem;
@@ -2228,7 +2215,6 @@ hr { border-color: var(--border); opacity: 0.7; }
     color: var(--text-secondary);
 }
 .cup-ranking-score { font-family: var(--font-mono); font-weight: 700; }
-.cup-ranking-empty { color: var(--text-muted); font-size: 0.9rem; }
 .cup-code-badge {
     display: inline-block;
     min-width: 2rem;
@@ -2755,7 +2741,7 @@ a.brew-plan-ref .brew-plan-summary-name { color: var(--accent); flex: 1; }
 }
 /* 沒有 color-mix 的瀏覽器（Safari < 16.2）：進度環底改用固定的半透明灰 */
 @supports not (color: color-mix(in srgb, red, blue)) {
-    .score-bar { --ring-track: rgba(127, 127, 127, 0.35); }
+    .score-bar { --ring-track: var(--border-strong); }
 }
 .score-bar.is-unscored {
     background: var(--bg-muted);

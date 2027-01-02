@@ -1,8 +1,6 @@
 // 每張表允許前端寫入的欄位。白名單而非黑名單：id / user_id / created_by /
 // created_at / session_id / position 一律由 Worker 決定，前端送來也會被丟掉。
-// 這是 RLS 消失之後「不信任 client」的第一道，trigger 與 where user_id = ? 是後兩道。
-//
-// 新增欄位時這裡也要加，否則會被靜靜忽略——與 README 的 schema 一起改。
+// 沒列在這裡的欄位會被靜靜忽略；test/worker/schema.test.ts 會比對資料庫的欄位。
 
 export const SHOP_CREATE_COLS = [
     'name',
