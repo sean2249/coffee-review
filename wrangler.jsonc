@@ -5,12 +5,17 @@
     "compatibility_date": "2026-08-22",
     "compatibility_flags": ["nodejs_compat"],
     "tsconfig": "tsconfig.worker.json",
-    "observability": { "enabled": true },
+    // issues：把例外、5xx 與 console.error 歸類成一條一條的問題。
+    "observability": { "enabled": true, "issues": { "enabled": true } },
+    // 錯誤的堆疊指回 TypeScript 原始碼，而不是打包後的行號。
+    "upload_source_maps": true,
 
     // 自訂域名是唯一入口。workers.dev 必須關閉：留著就等於留了一個繞過
     // Cloudflare Access 的第二入口，整個資料庫在那個網址底下是公開的。
     "routes": [{ "pattern": "coffee.kiwi-walk.com", "custom_domain": true }],
     "workers_dev": false,
+    // 自訂域名是唯一入口，版本預覽網址也關閉。
+    "preview_urls": false,
 
     // 前端沒有 build step，public/ 就是原始檔。run_worker_first 讓 Worker 只看見
     // /api/*，其餘直接由資產儲存服務，找不到時回 index.html（hash router）。
