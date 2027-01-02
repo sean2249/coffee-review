@@ -56,6 +56,7 @@
 .bi-geo-alt::before { content: "\f3e8"; }
 .bi-geo-alt-fill::before { content: "\f3e7"; }
 .bi-grid-3x3-gap::before { content: "\f3f9"; }
+.bi-heart::before { content: "\f417"; }
 .bi-hourglass-split::before { content: "\f41f"; }
 .bi-inbox::before { content: "\f42d"; }
 .bi-info-circle::before { content: "\f431"; }

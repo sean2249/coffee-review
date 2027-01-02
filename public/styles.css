@@ -3012,3 +3012,34 @@ a.brew-plan-ref .brew-plan-summary-name { color: var(--accent); flex: 1; }
 .flashcard-flip { width: 100%; min-height: 48px; }
 .flashcard-grades { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
 .flashcard-grades .btn { min-height: 48px; }
+
+/* ───── 照著計劃沖（計時） ─────────────────────────────────────────────── */
+.brew-timer { align-items: stretch; padding: 1.25rem 1.1rem 1rem; text-align: center; }
+.brew-timer-clock { font-family: var(--font-mono); font-size: 4rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.brew-timer-step { margin: 0.5rem 0 0; font-size: 1.6rem; font-weight: 800; color: var(--brew-pour); }
+.brew-timer-note { min-height: 1.5em; margin: 0.15rem 0 0; color: var(--text-secondary); }
+.brew-timer-count { min-height: 1.6em; margin: 0.4rem 0 0.6rem; font-family: var(--font-mono); font-size: 1.2rem; font-weight: 700; }
+.brew-timer-track { height: 3px; border-radius: 2px; background: var(--bg-muted); overflow: hidden; }
+.brew-timer-track span { display: block; width: 0; height: 100%; background: var(--accent); }
+.brew-timer-next { min-height: 1.5em; margin: 0.6rem 0 0; color: var(--text-muted); font-size: 0.9rem; }
+.brew-timer-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 0.5rem; }
+.brew-timer-actions .btn, .brew-timer-done { min-height: 52px; font-weight: 700; }
+.brew-timer-done { display: grid; place-items: center; margin-top: 0.5rem; }
+.brew-timer-done[hidden] { display: none; }
+
+/* ───── 我的豆子、口味偏好、匯出 ───────────────────────────────────────── */
+.bean-info { margin: 0 0 0.75rem; color: var(--text-secondary); }
+.detail-bean-link { display: inline-block; margin-top: 0.5rem; color: var(--accent); font-size: 0.88rem; }
+.bean-brews-wrap { overflow-x: auto; }
+.bean-brews { width: 100%; font-size: 0.85rem; white-space: nowrap; }
+.bean-brews th, .bean-brews td { padding: 0.45rem 0.6rem 0.45rem 0; border-bottom: 1px solid var(--border); text-align: left; }
+.bean-brews thead th { color: var(--text-muted); font-weight: 500; }
+.bean-brews tbody a { color: var(--accent); font-family: var(--font-mono); font-weight: 700; }
+.taste-toggle { align-self: flex-start; margin-bottom: 0.6rem; }
+.taste-toggle .stats-toggle-btn { min-height: 36px; }
+.taste-row { display: grid; grid-template-columns: 5.5rem 1fr 2.8rem 3rem; align-items: center; gap: 0.5rem; padding: 0.35rem 0; }
+.taste-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taste-avg { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.taste-count { color: var(--text-muted); font-size: 0.8rem; text-align: right; }
+.export-actions { display: inline-flex; gap: 0.4rem; margin-left: auto; }
+.export-actions .btn { min-width: 3.6rem; min-height: 36px; }

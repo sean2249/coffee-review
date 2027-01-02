@@ -10,11 +10,13 @@ section for the area you are about to change.
 | Route | View |
 |---|---|
 | `#/records` (default) | List with type + shop filters |
-| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable |
+| `#/new[/cupping\|tasting\|session]` | Empty form, mode selectable. `?shop=` prefills the shop; cupping also takes `?from=<record id>` (再沖) and `?plan=<id>` |
 | `#/cupping/<id>` / `#/tasting/<id>` | Read-only detail (no edit/delete UI) |
 | `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
 | `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
 | `#/me` | 設定 (code still says account): email card + 外觀 (theme, `public/theme.js`) + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/beans` / `#/beans/<name>` | 我的豆子: records grouped by normalized bean name (`beanKey`), brew settings vs score |
+| `#/plans/<id>/brew` | Brew timer for a plan; ends in `#/new/cupping?plan=<id>&time=<seconds>` |
 | `#/cards` | 風味練習: spaced flash cards (coffee terms, or the user's own records); progress is in localStorage |
 | `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
 | `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
@@ -43,6 +45,9 @@ a missing row (matching the old `.maybeSingle()`), so app.js never handles statu
 literally cannot send them: `src/worker/lib/columns.ts` is a per-table write whitelist.
 `test/worker/` has a "can't see another user's data" case for every owned table; keep it
 that way.
+
+`GET /api/export` returns every owned table plus the shops they mention (設定 → 匯出).
+A new owned table goes in its `OWNED` list.
 
 ## 沖煮 / 品鑑 form and scoring
 

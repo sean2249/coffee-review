@@ -13,6 +13,8 @@
      #/shops               shop list / management（含搜尋）
      #/shops/<id>          shop detail + linked records
      #/cards               風味練習（閃卡）
+     #/beans[/<豆名>]       我的豆子：同一支豆的所有記錄
+     #/plans/<id>/brew     照著計劃沖（計時）
    ========================================================================== */
 
 // ─── Tier definitions ────────────────────────────────────────────────────────
@@ -582,11 +584,13 @@ const api = {
     // 只有店家頁的常見風味需要；記錄列表、店家列表不必為了用不到的欄位多下載。
     // withSearch：記錄列表有搜尋字時才帶，多拉全文搜尋要比對的文字欄位（隱含 withEvaluations）。
     // 三種類型的合併與排序都在 Worker 做。
+    // withBrew：多拉豆子資訊與沖煮參數（我的豆子、口味偏好）。
     // shopId：只要連到這家店的（場次只帶連到這家店的杯）。
-    listRecords({ type = 'all', withEvaluations = false, withSearch = false, shopId = null } = {}) {
+    listRecords({ type = 'all', withEvaluations = false, withSearch = false, withBrew = false, shopId = null } = {}) {
         const qs = new URLSearchParams({ type });
         if (withEvaluations) qs.set('withEvaluations', '1');
         if (withSearch) qs.set('withSearch', '1');
+        if (withBrew) qs.set('withBrew', '1');
         if (shopId) qs.set('shop', shopId);
         return apiFetch(`/api/records?${qs}`);
     },
@@ -817,11 +821,15 @@ function accountMarkup({ user, install = null, theme = null }) {
         <a class="list-group-item list-group-item-action account-row" href="#/stats">
             <div class="account-row-main"><i class="bi bi-bar-chart-line"></i>我的數據<i class="bi bi-chevron-right account-row-end"></i></div>
         </a>
+        <a class="list-group-item list-group-item-action account-row" href="#/beans">
+            <div class="account-row-main"><i class="bi bi-cup-hot"></i>我的豆子<i class="bi bi-chevron-right account-row-end"></i></div>
+        </a>
         <a class="list-group-item list-group-item-action account-row" href="#/cards">
             <div class="account-row-main"><i class="bi bi-lightbulb"></i>風味練習<i class="bi bi-chevron-right account-row-end"></i></div>
         </a>
         ${themeRowMarkup(theme)}
         ${installRowMarkup(install)}
+        ${exportRowMarkup()}
     </div>
     <div class="list-group account-list">
         <button type="button" class="list-group-item list-group-item-action account-row" id="account-signout">
@@ -838,6 +846,8 @@ function viewAccount(root) {
         window.coffeeTheme.set(btn.dataset.themePref);
         root.querySelectorAll('[data-theme-pref]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
     }));
+    root.querySelectorAll('[data-export]').forEach(btn =>
+        btn.addEventListener('click', () => exportMyData(btn.dataset.export, btn)));
     document.getElementById('account-signin')?.addEventListener('click', retrySignIn);
     document.getElementById('account-signout')?.addEventListener('click', signOutUser);
     document.getElementById('account-install-btn')?.addEventListener('click', promptInstall);
@@ -1067,11 +1077,14 @@ async function viewStats(root) {
     try {
         // refreshShopsCache 失敗只會 warn：排行照樣顯示，店名留空。
         // 風味偏好要 evaluations / observation，沒帶旗標 Worker 不回這兩欄。
-        const [records] = await Promise.all([api.listRecords({ type: 'all', withEvaluations: true }), refreshShopsCache()]);
+        const [records] = await Promise.all([api.listRecords({ type: 'all', withEvaluations: true, withBrew: true }), refreshShopsCache()]);
         if (!isCurrent()) return;
         const stats = summarizePersonalStats(records);
-        root.innerHTML = statsMarkup(stats) + (stats.total > 0 ? '<div id="stats-charts"></div>' : '');
-        if (stats.total > 0) mountStatsCharts(document.getElementById('stats-charts'), records);
+        root.innerHTML = statsMarkup(stats) + (stats.total > 0 ? '<div id="stats-charts"></div><div id="stats-taste"></div>' : '');
+        if (stats.total > 0) {
+            mountStatsCharts(document.getElementById('stats-charts'), records);
+            mountTaste(document.getElementById('stats-taste'), flattenSessionCups(records));
+        }
     } catch (e) {
         console.error(e);
         if (!isCurrent()) return;
@@ -1466,8 +1479,10 @@ function brewPlanDetailMarkup(plan) {
                 <span class="bp-overview-sum">${s.ratio} · ${fmtGrams(s.total)} g 總水量</span></div>
             ${brewBarMarkup(plan.steps, { labels: true })}
         </div>
+        <a class="btn btn-primary bp-copy" href="#/plans/${enc(plan.id)}/brew">
+            <i class="bi bi-play-fill"></i>開始沖煮</a>
         ${brewTimelineMarkup(plan)}
-        ${plan.builtin ? `<a class="btn btn-primary bp-copy" href="#/plans/new?from=${enc(plan.id)}">
+        ${plan.builtin ? `<a class="btn btn-outline-secondary bp-copy" href="#/plans/new?from=${enc(plan.id)}">
             <i class="bi bi-copy"></i>複製成我的</a>` : ''}`;
 }
 
@@ -1815,6 +1830,15 @@ function parseHash() {
     return { parts, raw, query };
 }
 
+// 手打或壞掉的網址可能不是合法的編碼（例：#/beans/%）。
+function decodePart(part) {
+    try {
+        return decodeURIComponent(part);
+    } catch {
+        return part;
+    }
+}
+
 function navigate(path) {
     if (location.hash === `#${path}`) {
         renderRoute();
@@ -1832,8 +1856,13 @@ function captureRoute() {
     return () => gen === routeGen;
 }
 
+// 離開目前頁面時要停掉的東西（計時、聲音、螢幕常亮），由那一頁自己登記。
+let routeCleanup = null;
+
 async function renderRoute() {
     routeGen += 1;
+    routeCleanup?.();
+    routeCleanup = null;
     const { parts, query } = parseHash();
     const root = document.getElementById('app');
 
@@ -1846,7 +1875,10 @@ async function renderRoute() {
     } else if (parts[0] === 'new' && !parts[1]) {
         viewNewModePicker(root);
     } else if (parts[0] === 'new' && (parts[1] === 'cupping' || parts[1] === 'tasting')) {
-        await viewForm(root, { mode: parts[1], recordId: null, prefillShopId: query.shop || null });
+        await viewForm(root, {
+            mode: parts[1], recordId: null, prefillShopId: query.shop || null,
+            prefill: parts[1] === 'cupping' ? { fromId: query.from, planId: query.plan, seconds: Number(query.time) || null } : null,
+        });
     } else if (parts[0] === 'cupping' && parts[1]) {
         await viewRecordDetail(root, { mode: 'cupping', recordId: parts[1] });
     } else if (parts[0] === 'tasting' && parts[1]) {
@@ -1863,6 +1895,8 @@ async function renderRoute() {
         await viewShopDetail(root, parts[1]);
     } else if (parts[0] === 'me') {
         viewAccount(root);
+    } else if (parts[0] === 'beans') {
+        await viewBeans(root, parts[1] ? decodePart(parts[1]) : null);
     } else if (parts[0] === 'cards') {
         await viewFlashcards(root);
     } else if (parts[0] === 'stats') {
@@ -1873,6 +1907,8 @@ async function renderRoute() {
         await viewBrewPlanForm(root, { fromId: query.from || null });
     } else if (parts[0] === 'plans' && parts[2] === 'edit') {
         await viewBrewPlanForm(root, { planId: parts[1] });
+    } else if (parts[0] === 'plans' && parts[2] === 'brew') {
+        await viewBrewTimer(root, parts[1]);
     } else if (parts[0] === 'plans') {
         await viewBrewPlanDetail(root, parts[1]);
     } else {
@@ -1887,7 +1923,7 @@ function updateTabbarActive() {
     const links = [...document.querySelectorAll('.tabbar-btn')];
     // 路由第一段就是導覽的 data-route；沒有對應入口的（沖煮、品鑑、杯測的單筆頁）都算在「記錄」底下。
     // 我的數據、風味練習是設定底下的子頁（#172 / #164）。
-    const first = ['stats', 'cards'].includes(parts[0]) ? '/me' : `/${parts[0] || 'records'}`;
+    const first = ['stats', 'cards', 'beans'].includes(parts[0]) ? '/me' : `/${parts[0] || 'records'}`;
     const activeRoute = links.some(a => a.dataset.route === first) ? first : '/records';
     links.forEach(a => {
         const isActive = a.dataset.route === activeRoute;
@@ -2751,6 +2787,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
                 <i class="bi bi-chevron-left"></i>返回記錄列表
             </a>
             <span class="detail-back-actions">
+                ${mode === 'cupping' ? `<a class="btn btn-sm btn-outline-secondary" href="#/new/cupping?from=${enc(r.id)}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>再沖</a>` : ''}
                 ${tier ? '<button type="button" class="btn btn-sm btn-outline-secondary" id="detail-share"><i class="bi bi-box-arrow-up" aria-hidden="true"></i>分享</button>' : ''}
                 <span class="record-card-type-badge type-${mode}">${TYPE_LABELS[mode]}</span>
             </span>
@@ -2768,6 +2805,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
                         ? `<span><i class="bi bi-cash-coin"></i>$${escapeHtml(String(r.price))}</span>`
                         : ''}
                 </div>
+                ${r.bean_name ? `<a class="detail-bean-link" href="${beanHref(r.bean_name)}">看這支豆的所有記錄</a>` : ''}
             </div>
         </div>
 
@@ -3807,10 +3845,454 @@ async function viewFlashcards(root) {
     mountFlashcards(host, { terms: FLASHCARDS, records: records && recordCards(records) });
 }
 
-// ─── View: record form (沖煮 / 品鑑) ─────────────────────────────────────────
-async function viewForm(root, { mode, recordId, prefillShopId = null }) {
+// ─── View: 照著計劃沖 (#/plans/<id>/brew) ────────────────────────────────────
+// 時間一律由時間戳算，不靠計數：手機鎖屏或切走再回來，秒數還是對的。
+// t 秒時在哪一步；超過最後一步就是 done。
+function brewMoment(blocks, t) {
+    const index = blocks.findIndex(b => t < b.end);
+    if (index < 0) return { done: true, index: blocks.length, block: null, next: null, remaining: 0 };
+    const block = blocks[index];
+    return { done: false, index, block, next: blocks[index + 1] || null, remaining: Math.ceil(block.end - t) };
+}
+
+function createStopwatch(now = Date.now) {
+    let banked = 0;
+    let startedAt = null;
+    return {
+        get running() { return startedAt !== null; },
+        seconds: () => (banked + (startedAt === null ? 0 : now() - startedAt)) / 1000,
+        start() { startedAt ??= now(); },
+        pause() {
+            if (startedAt === null) return;
+            banked += now() - startedAt;
+            startedAt = null;
+        },
+        reset() {
+            banked = 0;
+            startedAt = null;
+        },
+    };
+}
+
+// 計劃結束後還在滴，讓使用者自己按停；忘了按就在這之後自動停。
+const BREW_OVERTIME_SECONDS = 600;
+
+function brewStepTitle(b) {
+    if (b.kind === 'wait') return '等待';
+    return b.bloom ? `悶蒸，注到 ${fmtGrams(b.cum)} g` : `注到 ${fmtGrams(b.cum)} g`;
+}
+
+function brewTimerMarkup(plan) {
+    return `${brewBackHeader(`#/plans/${enc(plan.id)}`, plan.name)}
+        <section class="card brew-timer" aria-label="沖煮計時">
+            <div class="brew-timer-clock" id="brew-clock" role="timer">0:00</div>
+            <div id="brew-now" aria-live="polite"></div>
+            <div class="brew-timer-count" id="brew-count"></div>
+            ${brewBarMarkup(plan.steps)}
+            <div class="brew-timer-track" aria-hidden="true"><span id="brew-progress"></span></div>
+            <p class="brew-timer-next" id="brew-next"></p>
+        </section>
+        <div class="brew-timer-actions">
+            <button type="button" class="btn btn-outline-secondary" id="brew-reset" disabled>重來</button>
+            <button type="button" class="btn btn-primary" id="brew-toggle">開始</button>
+        </div>
+        <a class="btn btn-outline-primary brew-timer-done" id="brew-done" hidden></a>`;
+}
+
+// 換步驟時的提醒：短震動＋一聲短音。裝置不支援就只有畫面。
+function createBrewCue() {
+    let audio = null;
+    return {
+        // 瀏覽器要求在使用者點擊時才能啟用聲音，所以由「開始」按鈕呼叫。
+        unlock() {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) audio ??= new Ctx();
+            audio?.resume?.();
+        },
+        play() {
+            navigator.vibrate?.(200);
+            if (!audio) return;
+            const osc = audio.createOscillator();
+            const gain = audio.createGain();
+            osc.frequency.value = 880;
+            gain.gain.setValueAtTime(0.2, audio.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.25);
+            osc.connect(gain).connect(audio.destination);
+            osc.start();
+            osc.stop(audio.currentTime + 0.25);
+        },
+        close() { audio?.close?.(); },
+    };
+}
+
+function mountBrewTimer(root, plan, { now = Date.now, cue = createBrewCue() } = {}) {
+    const blocks = planBlocks(plan.steps);
+    const { endSeconds } = planSummary(plan);
+    const watch = createStopwatch(now);
+    root.innerHTML = brewTimerMarkup(plan);
+    const $ = id => root.querySelector(`#${id}`);
+    let shownStep = null;
+    let timer = null;
+    let wakeLock = null;
+
+    // 沖煮時螢幕不要暗。切走時系統會自動放掉，回來要再要一次。
+    const keepAwake = async () => {
+        if (!watch.running || document.visibilityState !== 'visible') return;
+        try {
+            const lock = await navigator.wakeLock?.request('screen');
+            // 切到背景時系統已經放掉的那個不算數
+            const held = wakeLock && !wakeLock.released;
+            if (held || !watch.running) lock?.release(); // 等的時候已經暫停，或另一次先要到了
+            else wakeLock = lock;
+        } catch { /* 省電模式等情況會拒絕，計時照常 */ }
+    };
+    const stop = () => {
+        clearInterval(timer);
+        timer = null;
+        wakeLock?.release?.();
+        wakeLock = null;
+    };
+
+    const draw = () => {
+        const t = watch.seconds();
+        const m = brewMoment(blocks, t);
+        $('brew-clock').textContent = fmtClock(Math.floor(t));
+        $('brew-count').textContent = m.done ? '' : `${m.remaining} 秒`;
+        $('brew-progress').style.width = `${Math.min(100, (t / endSeconds) * 100)}%`;
+        if (shownStep !== m.index) {
+            const changed = shownStep !== null && watch.running;
+            shownStep = m.index;
+            const note = m.block && [m.block.temp != null ? `${fmtGrams(m.block.temp)}°C` : '', m.block.note].filter(Boolean).join(' · ');
+            $('brew-now').innerHTML = m.done
+                ? '<p class="brew-timer-step">完成</p>'
+                : `<p class="brew-timer-step">${escapeHtml(brewStepTitle(m.block))}</p>
+                    <p class="brew-timer-note">${m.block.kind === 'pour' ? `這一注 +${fmtGrams(m.block.inc)} g` : ''}${note ? `${m.block.kind === 'pour' ? ' · ' : ''}${escapeHtml(note)}` : ''}</p>`;
+            $('brew-next').textContent = m.done ? '' : m.next ? `接著：${brewStepTitle(m.next)}（${fmtClock(m.next.start)}）` : '接著：完成';
+            if (changed) cue.play();
+        }
+        const done = $('brew-done');
+        done.hidden = t < 1 || watch.running;
+        if (!done.hidden) {
+            done.href = `#/new/cupping?plan=${enc(plan.id)}&time=${Math.round(t)}`;
+            done.textContent = `記下這一杯（${fmtClock(Math.round(t))}）`;
+        }
+        $('brew-toggle').textContent = watch.running ? (m.done ? '滴完了，停止' : '暫停') : t > 0 ? '繼續' : '開始';
+        $('brew-reset').disabled = t === 0;
+    };
+    const pause = () => {
+        watch.pause();
+        stop();
+    };
+    const dispose = () => {
+        pause();
+        cue.close();
+        document.removeEventListener('visibilitychange', keepAwake);
+    };
+    const tick = () => {
+        if (watch.seconds() > endSeconds + BREW_OVERTIME_SECONDS) pause();
+        draw();
+    };
+
+    $('brew-toggle').addEventListener('click', () => {
+        if (watch.running) {
+            pause();
+        } else {
+            cue.unlock();
+            watch.start();
+            timer = setInterval(tick, 200);
+            keepAwake();
+        }
+        draw();
+    });
+    $('brew-reset').addEventListener('click', () => {
+        watch.reset();
+        stop();
+        shownStep = null;
+        draw();
+        $('brew-toggle').focus();
+    });
+    document.addEventListener('visibilitychange', keepAwake);
+    draw();
+    return { tick, dispose };
+}
+
+async function viewBrewTimer(root, id) {
     if (renderAccessGate(root)) return;
     const isCurrent = captureRoute();
+    try {
+        const plan = await findBrewPlan(id);
+        if (!isCurrent()) return;
+        if (!plan) { viewNotFound(root); return; }
+        routeCleanup = mountBrewTimer(root, plan).dispose;
+    } catch (e) {
+        if (isCurrent()) brewLoadError(root, e);
+    }
+}
+
+// ─── View: 我的豆子 (#/beans、#/beans/<名稱>) ────────────────────────────────
+// 豆子沒有自己的資料表，用豆名把沖煮、品鑑、杯測的杯歸在一起；大小寫與多餘空白不算不同。
+function beanKey(name) {
+    return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function summarizeBeans(records) {
+    const map = new Map();
+    for (const r of flattenSessionCups(records)) {
+        const key = beanKey(r.bean_name);
+        if (!key) continue;
+        if (!map.has(key)) map.set(key, { key, rows: [] });
+        map.get(key).rows.push(r);
+    }
+    return [...map.values()].map(({ key, rows }) => {
+        const sorted = sortRecords(rows, 'date-desc');
+        const scored = rows.filter(r => typeof r.coe_total === 'number');
+        return {
+            key,
+            name: sorted[0].bean_name.trim(),
+            rows: sorted,
+            avgScore: scored.length ? scored.reduce((s, r) => s + r.coe_total, 0) / scored.length : null,
+            best: scored.length ? sortRecords(scored, 'score-desc')[0] : null,
+            info: ['origin', 'process', 'roast'].map(k => sorted.find(r => r[k])?.[k]).filter(Boolean).join(' · '),
+        };
+    }).sort((a, b) => compareByDateDesc(a.rows[0], b.rows[0]));
+}
+
+const beanHref = name => `#/beans/${enc(beanKey(name))}`;
+
+function beanRowMarkup(b) {
+    const tier = b.best ? scoreTier(b.best) : null;
+    return `<a class="record-card" href="${beanHref(b.name)}">
+        <div class="record-card-medal ${tier ? tier.cssClass : ''}">
+            <span class="record-card-medal-text">${tier ? tier.medal : '?'}</span>
+            <span class="record-card-medal-score">${b.best ? b.best.coe_total.toFixed(1) : '—'}</span>
+        </div>
+        <div class="record-card-body">
+            <div class="record-card-top"><span class="record-card-title">${escapeHtml(b.name)}</span></div>
+            <div class="record-card-meta">
+                <span>${b.rows.length} 筆</span>
+                ${b.avgScore !== null && b.rows.length > 1 ? `<span>平均 ${b.avgScore.toFixed(1)}</span>` : ''}
+                ${b.info ? `<span>${escapeHtml(b.info)}</span>` : ''}
+            </div>
+        </div>
+        <i class="bi bi-chevron-right record-card-chevron" aria-hidden="true"></i>
+    </a>`;
+}
+
+// 每一次怎麼沖、得幾分，分數高的在前。只有一次或都沒記參數就不列。
+function beanBrewsMarkup(rows) {
+    const brews = sortRecords(rows.filter(r => r._type === 'cupping' && (r.grind || r.water_temp || r.ratio || r.extraction_time)), 'score-desc');
+    if (brews.length < 2) return '';
+    const cell = v => `<td>${escapeHtml(v || '—')}</td>`;
+    return `<div class="card"><div class="card-body">
+        <h3 class="card-title"><i class="bi bi-sliders" aria-hidden="true"></i>參數與分數</h3>
+        <div class="bean-brews-wrap" tabindex="0" role="region" aria-label="參數與分數">
+            <table class="bean-brews">
+                <thead><tr><th scope="col">分數</th><th scope="col">方法</th><th scope="col">研磨</th><th scope="col">水溫</th><th scope="col">粉水比</th><th scope="col">時間</th></tr></thead>
+                <tbody>${brews.map(r => `<tr>
+                    <th scope="row"><a href="${recordHref(r)}">${formatCupScore(r)}</a></th>
+                    ${cell(r.method)}${cell(r.grind)}${cell(r.water_temp && `${r.water_temp}°C`)}${cell(r.ratio)}
+                    ${cell(/^\d+$/.test(r.extraction_time || '') ? fmtClock(Number(r.extraction_time)) : r.extraction_time)}
+                </tr>`).join('')}</tbody>
+            </table>
+        </div>
+    </div></div>`;
+}
+
+function beanDetailMarkup(b) {
+    const lastBrew = b.rows.find(r => r._type === 'cupping');
+    const bestBrew = b.best?._type === 'cupping' ? b.best : null;
+    const again = bestBrew || lastBrew;
+    return `${brewBackHeader('#/beans', b.name)}
+        <div class="card"><div class="card-body">
+            ${b.info ? `<p class="bean-info">${escapeHtml(b.info)}</p>` : ''}
+            <div class="shop-summary-grid">
+                <div class="shop-summary-stat"><span class="shop-summary-stat-num">${b.rows.length}</span><span class="shop-summary-stat-label">筆記錄</span></div>
+                <div class="shop-summary-stat"><span class="shop-summary-stat-num">${b.avgScore === null ? '—' : b.avgScore.toFixed(1)}</span><span class="shop-summary-stat-label">平均分數</span></div>
+                <div class="shop-summary-stat"><span class="shop-summary-stat-num">${b.best ? b.best.coe_total.toFixed(1) : '—'}</span><span class="shop-summary-stat-label">最高分</span></div>
+            </div>
+            ${again ? `<a class="btn btn-primary w-100" href="#/new/cupping?from=${enc(again.id)}">
+                <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>${bestBrew ? '照最高分那次再沖' : '照上次再沖'}</a>` : ''}
+        </div></div>
+        ${beanBrewsMarkup(b.rows)}
+        <h3 class="bp-section-title">全部記錄</h3>
+        <div class="records-list">${b.rows.map(r => renderRecordCard(r)).join('')}</div>`;
+}
+
+async function viewBeans(root, key = null) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    try {
+        const [records] = await Promise.all([api.listRecords({ type: 'all', withBrew: true }), refreshShopsCache()]);
+        if (!isCurrent()) return;
+        const beans = summarizeBeans(records);
+        if (key !== null) {
+            const bean = beans.find(b => b.key === beanKey(key));
+            if (bean) root.innerHTML = beanDetailMarkup(bean);
+            else viewNotFound(root);
+            return;
+        }
+        root.innerHTML = brewBackHeader('#/me', '我的豆子') + (beans.length
+            ? `<div class="records-list">${beans.map(beanRowMarkup).join('')}</div>`
+            : `<div class="empty-state"><i class="bi bi-inbox"></i><p>記錄裡填了豆名，就會出現在這裡。</p>
+                <a class="btn btn-primary btn-sm" href="#/new">新增記錄</a></div>`);
+    } catch (e) {
+        if (isCurrent()) brewLoadError(root, e);
+    }
+}
+
+// ─── 口味偏好（我的數據） ────────────────────────────────────────────────────
+const TASTE_FIELDS = [['origin', '產地'], ['process', '處理法'], ['roast', '烘焙度']];
+// 只有一兩筆的平均會誤導，至少 3 筆才列。
+const TASTE_MIN = 3;
+
+function tastePreferences(flat, field) {
+    const groups = new Map();
+    for (const r of flat) {
+        const label = String(r[field] || '').trim();
+        if (!label || typeof r.coe_total !== 'number') continue;
+        const g = groups.get(label) || { label, sum: 0, count: 0 };
+        g.sum += r.coe_total;
+        g.count += 1;
+        groups.set(label, g);
+    }
+    const all = [...groups.values()].map(({ label, sum, count }) => ({ label, count, avg: sum / count }));
+    return {
+        rows: all.filter(g => g.count >= TASTE_MIN).sort((a, b) => b.avg - a.avg || b.count - a.count).slice(0, 6),
+        few: all.filter(g => g.count < TASTE_MIN).length,
+    };
+}
+
+function tasteMarkup(flat, field) {
+    const { rows, few } = tastePreferences(flat, field);
+    const toggle = TASTE_FIELDS.map(([id, label]) =>
+        `<button type="button" class="stats-toggle-btn" data-taste="${id}" aria-pressed="${id === field}">${label}</button>`).join('');
+    // 長條從 74 分（最低級）起算，差幾分才看得出來；數字照寫。
+    const width = avg => Math.min(100, Math.max(4, ((avg - 74) / 24) * 100));
+    return `<div class="card"><div class="card-body">
+        <h3 class="card-title"><i class="bi bi-heart" aria-hidden="true"></i>口味偏好</h3>
+        <div class="stats-toggle taste-toggle" role="group" aria-label="依什麼比較">${toggle}</div>
+        ${rows.length ? rows.map(g => `<div class="taste-row">
+            <span class="taste-label">${escapeHtml(g.label)}</span>
+            <span class="stats-dist-track"><span class="stats-dist-bar ${tierFromScore(g.avg).cssClass}" style="width: ${width(g.avg)}%"></span></span>
+            <span class="taste-avg">${g.avg.toFixed(1)}</span><span class="taste-count">${g.count} 筆</span>
+        </div>`).join('') : `<p class="stats-note">同一種至少要有 ${TASTE_MIN} 筆評分才會列出來。</p>`}
+        ${rows.length && few ? `<p class="stats-note mt-2 mb-0">另有 ${few} 種不到 ${TASTE_MIN} 筆，先不列。</p>` : ''}
+    </div></div>`;
+}
+
+function mountTaste(host, flat) {
+    const draw = (field, focus) => {
+        host.innerHTML = tasteMarkup(flat, field);
+        if (focus) host.querySelector(`[data-taste="${field}"]`).focus();
+    };
+    host.addEventListener('click', e => {
+        const field = e.target.closest('[data-taste]')?.dataset.taste;
+        if (field) draw(field, true);
+    });
+    draw('origin', false);
+}
+
+// ─── 匯出我的資料（設定） ────────────────────────────────────────────────────
+const CSV_COLUMNS = [
+    ['類型', r => TYPE_LABELS[r._type]], ['日期', r => recordDateStr(r)], ['店家', r => r.shop_name],
+    ['豆名', r => r.bean_name], ['品項', r => r.item_ordered], ['分數', r => r.coe_total],
+    ['等級', r => scoreTier(r)?.name], ['豆子類型', r => ({ single: '單品', blend: '配方豆' })[r.bean_type]],
+    ['產地', r => r.origin], ['處理法', r => r.process], ['配方', r => r.blend_composition], ['烘焙度', r => r.roast],
+    ['方法', r => r.method || r.brewing_method], ['研磨度', r => r.grind], ['水溫', r => r.water_temp],
+    ['粉水比', r => r.ratio], ['萃取秒數', r => r.extraction_time], ['沖煮計劃', r => r.brew_plan_name], ['價格', r => r.price],
+    ['風味', r => [...new Set(recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).map(m => m.name))].join('、')],
+    ['杯測場次', r => r.session_title], ['杯號', r => r.code], ['備註', r => r.notes],
+];
+
+// 試算表會把 = + - @ 開頭的格子當公式執行；文字前面加一個單引號就只是文字。數字不動。
+function csvCell(value) {
+    if (value === null || value === undefined) return '';
+    const text = typeof value === 'string' && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function exportCsv(data) {
+    const names = new Map(data.shops.map(s => [s.id, s.name]));
+    const rows = flattenSessionCups([
+        ...data.cupping_records.map(r => ({ ...r, _type: 'cupping' })),
+        ...data.tasting_records.map(r => ({ ...r, _type: 'tasting' })),
+        ...data.cupping_sessions.map(s => ({ ...s, _type: 'session', cups: data.cupping_session_cups.filter(c => c.session_id === s.id).sort((a, b) => a.position - b.position) })),
+    ]).map(r => ({ ...r, shop_name: names.get(r.shop_id) }));
+    const lines = [CSV_COLUMNS.map(([label]) => label), ...sortRecords(rows, 'date-desc').map(r => CSV_COLUMNS.map(([, get]) => get(r)))];
+    // 開頭的 BOM 讓 Excel 用 UTF-8 開，中文才不會變亂碼。
+    return `\ufeff${lines.map(l => l.map(csvCell).join(',')).join('\r\n')}\r\n`;
+}
+
+async function exportMyData(format, btn) {
+    btn.disabled = true;
+    try {
+        const data = await apiFetch('/api/export');
+        delete data.user_id;
+        const [body, type] = format === 'csv' ? [exportCsv(data), 'text/csv;charset=utf-8'] : [JSON.stringify(data, null, 2), 'application/json'];
+        downloadFile(new Blob([body], { type }), `coffee-review-${todayLocalIso()}.${format}`);
+        showToast('已匯出');
+    } catch (e) {
+        showFailureToast('匯出', e);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function exportRowMarkup() {
+    return `<div class="list-group-item account-row">
+        <div class="theme-row"><i class="bi bi-download" aria-hidden="true"></i><span>匯出我的資料</span>
+            <span class="export-actions">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-export="csv">CSV</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-export="json">JSON</button>
+            </span>
+        </div>
+        <p class="account-row-hint">CSV 用試算表開；JSON 是完整備份。</p>
+    </div>`;
+}
+
+// ─── View: record form (沖煮 / 品鑑) ─────────────────────────────────────────
+// 「再沖一次」與「記下這一杯」：帶入豆子與參數，評分與備註從空白開始。
+// 資料在掛表單之前就讀好，套用時不用等：否則晚到的回應會蓋掉使用者已經打的字。
+async function loadCuppingPrefill({ fromId, planId, seconds }) {
+    const [record, plan] = await Promise.all([
+        fromId ? api.getRecord('cupping', fromId) : null,
+        planId ? findBrewPlan(planId) : null,
+    ]);
+    return { record, plan, seconds };
+}
+
+function applyCuppingPrefill({ record, plan, seconds }) {
+    if (record) {
+        applyRecordToForm('cupping', { ...record, notes: null });
+        loadScoring(null);
+    }
+    if (plan) {
+        setFormBrewPlan(brewPlanRecordFields(plan));
+        const planned = planSummary(plan).endSeconds;
+        // 記錄上的參數是計劃當下的值；這次實際不一樣的寫在備註（docs/adr/0004）。
+        if (seconds && Math.abs(seconds - planned) >= 5) {
+            document.getElementById('f-notes').value = `實際 ${fmtClock(seconds)}（計劃 ${fmtClock(planned)}）`;
+        }
+    }
+    setCardExpanded(document.querySelector('[data-collapse-toggle="brewingParams"]'), true);
+}
+
+async function viewForm(root, { mode, recordId, prefillShopId = null, prefill = null }) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+
+    const wantsPrefill = !!(prefill?.fromId || prefill?.planId);
+    let prefillData = null;
+    if (wantsPrefill) {
+        root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+        const loading = loadCuppingPrefill(prefill).catch(e => {
+            if (isCurrent()) showFailureToast('帶入', e);
+            return null;
+        });
+        [prefillData] = await Promise.all([loading, refreshShopsCache()]);
+        if (!isCurrent()) return;
+    }
 
     // Mount the template
     const tpl = document.getElementById('tpl-form');
@@ -3824,7 +4306,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     initAdjustmentWidget(mode);
     bindFormHandlers();
 
-    await refreshShopsCache();
+    if (!wantsPrefill) await refreshShopsCache();
     if (!isCurrent() || state.currentForm !== form) return;
     populateShopSelect(document.getElementById('f-shop'), mode === 'tasting');
     applyShopPrefill(prefillShopId);
@@ -3850,6 +4332,7 @@ async function viewForm(root, { mode, recordId, prefillShopId = null }) {
     } else {
         document.getElementById('f-save-label').textContent = '儲存';
         document.getElementById('f-delete').hidden = true;
+        if (prefillData) applyCuppingPrefill(prefillData);
     }
     if (isCurrent() && state.currentForm === form) guardFormLeave(form);
 }
