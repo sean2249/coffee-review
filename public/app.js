@@ -12,6 +12,7 @@
      #/new/session         new 杯測場次
      #/shops               shop list / management（含搜尋）
      #/shops/<id>          shop detail + linked records
+     #/cards               風味練習（閃卡）
    ========================================================================== */
 
 // ─── Tier definitions ────────────────────────────────────────────────────────
@@ -815,6 +816,9 @@ function accountMarkup({ user, install = null, theme = null }) {
     <div class="list-group account-list">
         <a class="list-group-item list-group-item-action account-row" href="#/stats">
             <div class="account-row-main"><i class="bi bi-bar-chart-line"></i>我的數據<i class="bi bi-chevron-right account-row-end"></i></div>
+        </a>
+        <a class="list-group-item list-group-item-action account-row" href="#/cards">
+            <div class="account-row-main"><i class="bi bi-lightbulb"></i>風味練習<i class="bi bi-chevron-right account-row-end"></i></div>
         </a>
         ${themeRowMarkup(theme)}
         ${installRowMarkup(install)}
@@ -1859,6 +1863,8 @@ async function renderRoute() {
         await viewShopDetail(root, parts[1]);
     } else if (parts[0] === 'me') {
         viewAccount(root);
+    } else if (parts[0] === 'cards') {
+        await viewFlashcards(root);
     } else if (parts[0] === 'stats') {
         await viewStats(root);
     } else if (parts[0] === 'plans' && !parts[1]) {
@@ -1880,8 +1886,8 @@ function updateTabbarActive() {
     const { parts } = parseHash();
     const links = [...document.querySelectorAll('.tabbar-btn')];
     // 路由第一段就是導覽的 data-route；沒有對應入口的（沖煮、品鑑、杯測的單筆頁）都算在「記錄」底下。
-    // 我的數據是設定底下的子頁（#172 / #164）。
-    const first = parts[0] === 'stats' ? '/me' : `/${parts[0] || 'records'}`;
+    // 我的數據、風味練習是設定底下的子頁（#172 / #164）。
+    const first = ['stats', 'cards'].includes(parts[0]) ? '/me' : `/${parts[0] || 'records'}`;
     const activeRoute = links.some(a => a.dataset.route === first) ? first : '/records';
     links.forEach(a => {
         const isActive = a.dataset.route === activeRoute;
@@ -2031,8 +2037,16 @@ function recordHref(r) {
 
 // ─── Records list filtering ──────────────────────────────────────────────────
 // 進階篩選一律在前端套用（記錄量級小，且日期欄位依類型而異）。
+// created_at 是 UTC 時間戳，要換成裝置時區的日期：台灣早上 8 點前存的，UTC 還是前一天。
+function localDateStr(iso) {
+    if (!iso || iso.length <= 10) return iso || '';
+    const d = new Date(iso);
+    const pad = n => String(n).padStart(2, '0');
+    return Number.isNaN(+d) ? '' : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function recordDateStr(r) {
-    return (recordDateIso(r) || '').slice(0, 10);
+    return localDateStr(recordDateIso(r));
 }
 
 // 全文搜尋：kw 已去頭尾空白並轉小寫，整串當一個子字串比對。回傳第一個命中的
@@ -2701,6 +2715,7 @@ async function viewRecordDetail(root, { mode, recordId }) {
         const planStatus = await brewPlanStatus(r);
         if (!isCurrent()) return;
         root.innerHTML = renderRecordDetail(mode, r, { planStatus });
+        document.getElementById('detail-share')?.addEventListener('click', () => openShareDialog(mode, r));
     } catch (e) {
         console.error(e);
         if (!isCurrent()) return;
@@ -2735,7 +2750,10 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
             <a class="detail-back-link" href="#/records">
                 <i class="bi bi-chevron-left"></i>返回記錄列表
             </a>
-            <span class="record-card-type-badge type-${mode}">${TYPE_LABELS[mode]}</span>
+            <span class="detail-back-actions">
+                ${tier ? '<button type="button" class="btn btn-sm btn-outline-secondary" id="detail-share"><i class="bi bi-box-arrow-up" aria-hidden="true"></i>分享</button>' : ''}
+                <span class="record-card-type-badge type-${mode}">${TYPE_LABELS[mode]}</span>
+            </span>
         </div>
 
         <div class="card detail-header-card">
@@ -2772,6 +2790,7 @@ function renderRecordDetail(mode, r, { planStatus = null } = {}) {
         <div class="card">
             <div class="card-body">
                 <h3 class="card-title"><i class="bi bi-bookmark-star-fill"></i>評分</h3>
+                ${radarMarkup(mode, r)}
                 ${renderDetailAdjustments(mode, r)}
                 ${(r.defects || (Array.isArray(r.defects_tags) && r.defects_tags.length))
                     ? renderDetailDefectsNotes(r, '負面風味與備註')
@@ -3124,10 +3143,7 @@ function scoreDistribution(flat) {
 // recordDateIso 的月份（YYYY-MM）。visit_date / session_date 是純日期字串，直接取前 7 字；
 // fallback 的 created_at 是 UTC 時間戳，要換成裝置時區的月份，才和以 now 算出的「本月」一致。
 function recordMonthKey(r) {
-    const iso = recordDateIso(r) || '';
-    if (iso.length <= 10) return iso.slice(0, 7);
-    const d = new Date(iso);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return recordDateStr(r).slice(0, 7);
 }
 
 // 最近 12 個曆月（由舊到新，最後一個是 now 的月份），依 recordMonthKey 分組；
@@ -3291,6 +3307,504 @@ function decodeFlavorMeta(id) {
         }
     }
     return null;
+}
+
+// ─── 雷達圖（#24）與分享圖卡（#35） ──────────────────────────────────────────
+// 兩者共用 radarGeometry：詳情頁畫成 SVG，圖卡畫在 canvas 上，形狀一定一樣。
+const RADAR_LABELS = {
+    aroma: '香氣', flavor: '風味', cleanness: '清晰', acidity: '酸', sweetness: '甜', mouthfeel: '口感', aftertaste: '尾韻', balance: '平衡',
+};
+// 最低分 −1 畫在第一圈、不塌到中心；外圈至少到 2，分數更高就跟著放大到整數。
+const RADAR_MIN = -2;
+
+// values：recordAdjustments 的結果。有任何一項未判斷就回 null（形狀會誤導，不畫）。
+function radarGeometry(values, { cx, cy, radius }) {
+    const scores = adjustmentFields.map(f => values[f.key]);
+    if (scores.some(v => typeof v !== 'number')) return null;
+    const max = Math.max(2, Math.ceil(Math.max(...scores)));
+    const at = (i, v) => {
+        const angle = (Math.PI * 2 * i) / adjustmentFields.length - Math.PI / 2;
+        const r = (radius * (v - RADAR_MIN)) / (max - RADAR_MIN);
+        return { x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) };
+    };
+    const ring = v => adjustmentFields.map((_, i) => at(i, v));
+    const levels = Array.from({ length: max - RADAR_MIN }, (_, i) => RADAR_MIN + 1 + i);
+    return {
+        rings: levels.map(v => ({ value: v, points: ring(v) })),
+        shape: scores.map((v, i) => at(i, v)),
+        labels: adjustmentFields.map((f, i) => {
+            const angle = (Math.PI * 2 * i) / adjustmentFields.length - Math.PI / 2;
+            return { text: RADAR_LABELS[f.key], x: cx + radius * 1.2 * Math.cos(angle), y: cy + radius * 1.15 * Math.sin(angle) };
+        }),
+    };
+}
+
+const radarPoints = points => points.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+function radarMarkup(mode, r) {
+    const values = recordAdjustments(mode, r);
+    const g = radarGeometry(values, { cx: 150, cy: 122, radius: 88 });
+    if (!g) return '';
+    const label = adjustmentFields.map(f => `${RADAR_LABELS[f.key]} ${formatAdjustment(values[f.key])}`).join('、');
+    const tier = scoreTier(r);
+    return `<svg class="radar${tier ? ` ${tier.cssClass}` : ''}" viewBox="0 0 300 244" role="img" aria-label="8 項評分雷達圖：${label}">
+        ${g.rings.map(({ value, points }) => `<polygon class="radar-ring${value === 0 ? ' is-zero' : ''}" points="${radarPoints(points)}"></polygon>`).join('')}
+        ${g.rings[g.rings.length - 1].points.map(p => `<line class="radar-ring" x1="150" y1="122" x2="${p.x.toFixed(1)}" y2="${p.y.toFixed(1)}"></line>`).join('')}
+        <polygon class="radar-shape" points="${radarPoints(g.shape)}"></polygon>
+        ${g.shape.map(p => `<circle class="radar-dot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.6"></circle>`).join('')}
+        ${g.labels.map(l => `<text class="radar-label" x="${l.x.toFixed(1)}" y="${l.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle">${l.text}</text>`).join('')}
+    </svg>`;
+}
+
+// 圖卡要畫的內容；缺的欄位是空字串或空陣列，畫的時候整塊略過。
+function shareCardModel(mode, r) {
+    const note = String(r.notes || '').replace(/\s+/g, ' ').trim();
+    const seen = new Map();
+    recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).forEach(m => { if (!seen.has(m.name)) seen.set(m.name, m); });
+    const bean = [r.origin, r.process, r.roast].filter(Boolean).join(' · ');
+    return {
+        title: deriveTitle({ ...r, _type: mode }),
+        type: TYPE_LABELS[mode],
+        shop: shopName(r.shop_id),
+        detail: mode === 'cupping' ? bean : (r.bean_name && r.item_ordered ? r.bean_name : ''),
+        date: fmtDate(recordDateIso({ ...r, _type: mode })),
+        score: typeof r.coe_total === 'number' ? r.coe_total.toFixed(1) : '',
+        tier: scoreTier(r),
+        values: recordAdjustments(mode, r),
+        flavors: [...seen.values()].slice(0, 5),
+        note: [...note].length > 40 ? `${[...note].slice(0, 40).join('')}…` : note,
+    };
+}
+
+const SHARE_SIZE = { width: 1080, height: 1350 };
+const SHARE_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif';
+
+// 一行放得下就原樣，放不下就截斷加「…」。
+function fitText(ctx, text, maxWidth) {
+    if (ctx.measureText(text).width <= maxWidth) return text;
+    const chars = [...text];
+    while (chars.length && ctx.measureText(`${chars.join('')}…`).width > maxWidth) chars.pop();
+    return `${chars.join('')}…`;
+}
+
+function wrapText(ctx, text, maxWidth, maxLines) {
+    const lines = [''];
+    for (const ch of text) {
+        if (ctx.measureText(lines[lines.length - 1] + ch).width > maxWidth) {
+            if (lines.length === maxLines) return [...lines.slice(0, -1), fitText(ctx, `${lines[maxLines - 1]}${ch}`, maxWidth)];
+            lines.push('');
+        }
+        lines[lines.length - 1] += ch;
+    }
+    return lines;
+}
+
+// 圖卡固定淺色：貼到哪裡都一樣。等級色從樣式表讀，不另外抄一份。
+function drawShareCard(ctx, m) {
+    const { width: W, height: H } = SHARE_SIZE;
+    const pad = 84;
+    const probe = document.createElement('span');
+    probe.className = m.tier.cssClass;
+    document.body.appendChild(probe);
+    const css = getComputedStyle(probe);
+    const tierBg = css.getPropertyValue('--tier-bg').trim();
+    const tierFg = css.getPropertyValue('--tier-fg').trim();
+    probe.remove();
+    // F 的底色太淡，線條與文字改用它的深色前景。
+    const ink = m.tier.id === 'f' ? tierFg : tierBg;
+    const font = (size, weight = 400) => { ctx.font = `${weight} ${size}px ${SHARE_FONT}`; };
+    const text = (s, x, y, color, align = 'left') => {
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.fillText(s, x, y);
+    };
+    const pill = (x, y, w, h, color) => {
+        // 不用 ctx.roundRect：Safari 15 沒有。
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x + h / 2, y + h / 2, h / 2, Math.PI / 2, -Math.PI / 2);
+        ctx.arc(x + w - h / 2, y + h / 2, h / 2, -Math.PI / 2, Math.PI / 2);
+        ctx.closePath();
+        ctx.fill();
+    };
+
+    ctx.fillStyle = '#f6f7f8';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = ink;
+    ctx.fillRect(0, 0, W, 16);
+    ctx.textBaseline = 'alphabetic';
+
+    font(34, 600);
+    text([m.type, m.date].filter(Boolean).join(' · '), pad, 118, '#5f6672');
+    font(66, 800);
+    const radar = radarGeometry(m.values, { cx: W / 2, cy: m.flavors.length || m.note ? 720 : 800, radius: 250 });
+    // 沒有雷達圖（早期的紀錄）就把分數放大放中間，不留一塊空白。
+    const scoreInMiddle = !radar;
+    const titleWidth = W - pad * 2 - (scoreInMiddle ? 0 : 300);
+    const titleLines = wrapText(ctx, m.title, titleWidth, 2);
+    titleLines.forEach((line, i) => text(line, pad, 208 + i * 78, '#111418'));
+    let y = 208 + (titleLines.length - 1) * 78;
+    font(36, 500);
+    for (const line of [m.shop, m.detail].filter(Boolean)) {
+        y += 56;
+        text(fitText(ctx, line, titleWidth), pad, y, '#4b5563');
+    }
+    font(scoreInMiddle ? 300 : 104, 800);
+    text(m.score, scoreInMiddle ? W / 2 : W - pad, scoreInMiddle ? 780 : 214, ink, scoreInMiddle ? 'center' : 'right');
+    font(36, 700);
+    const tierWidth = ctx.measureText(m.tier.name).width + 56;
+    const tierX = scoreInMiddle ? (W - tierWidth) / 2 : W - pad - tierWidth;
+    const tierY = scoreInMiddle ? 850 : 244;
+    pill(tierX, tierY, tierWidth, 62, tierBg);
+    text(m.tier.name, tierX + tierWidth / 2, tierY + 44, tierFg, 'center');
+
+    if (radar) {
+        const path = points => {
+            ctx.beginPath();
+            points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+            ctx.closePath();
+        };
+        for (const { value, points } of radar.rings) {
+            path(points);
+            ctx.strokeStyle = value === 0 ? '#9ca3af' : '#d9dde2';
+            ctx.lineWidth = value === 0 ? 3 : 2;
+            ctx.stroke();
+        }
+        path(radar.shape);
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = ink;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 6;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        font(32, 600);
+        radar.labels.forEach(l => text(l.text, l.x, l.y + 11, '#4b5563', 'center'));
+    }
+
+    // 風味一排（放不下的就不畫），置中。
+    font(34, 600);
+    const chips = [];
+    let used = 0;
+    for (const f of m.flavors) {
+        const w = ctx.measureText(f.name).width + 52;
+        if (used + w > W - pad * 2) break;
+        chips.push({ ...f, w });
+        used += w + 16;
+    }
+    let x = (W - (used - 16)) / 2;
+    for (const c of chips) {
+        pill(x, 1070, c.w, 62, c.color);
+        text(c.name, x + c.w / 2, 1113, flavorTextColor(c.color), 'center');
+        x += c.w + 16;
+    }
+
+    if (m.note) {
+        font(38, 400);
+        wrapText(ctx, `「${m.note}」`, W - pad * 2, 2).forEach((line, i) => text(line, W / 2, 1200 + i * 52, '#111418', 'center'));
+    }
+    font(26, 500);
+    text('Coffee Review', W / 2, H - 40, '#5f6672', 'center');
+}
+
+function shareCardBlob(mode, r, { withNote }) {
+    const canvas = Object.assign(document.createElement('canvas'), SHARE_SIZE);
+    const model = shareCardModel(mode, r);
+    drawShareCard(canvas.getContext('2d'), withNote ? model : { ...model, note: '' });
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(b => (b ? resolve(b) : reject(new Error('toBlob returned null'))), 'image/png');
+    });
+}
+
+// 先看到圖再決定要不要送出去。備註是寫給自己看的，預設不放上圖卡。
+// 圖在按「分享」之前就畫好：iOS 只有在點擊當下才准開分享選單，點了再畫會太晚。
+function openShareDialog(mode, r) {
+    const opener = document.activeElement;
+    const name = `coffee-review-${recordDateStr({ ...r, _type: mode }) || todayLocalIso()}.png`;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop-custom';
+    backdrop.innerHTML = `
+        <div class="modal-shell" role="dialog" aria-modal="true" aria-labelledby="share-title">
+            <header class="modal-header">
+                <h3 id="share-title">分享圖卡</h3>
+                <button type="button" class="modal-close" aria-label="關閉"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            </header>
+            <div class="modal-body">
+                <img class="share-preview" alt="圖卡預覽" width="${SHARE_SIZE.width}" height="${SHARE_SIZE.height}">
+                ${r.notes ? `<label class="share-note"><input type="checkbox" class="form-check-input" id="share-with-note">放上備註</label>` : ''}
+                <button type="button" class="btn btn-primary w-100" id="share-go" disabled>產生中…</button>
+            </div>
+        </div>`;
+    document.body.appendChild(backdrop);
+    document.body.classList.add('modal-open-custom');
+    const restoreBackground = inertBackground(backdrop);
+    const img = backdrop.querySelector('.share-preview');
+    const go = backdrop.querySelector('#share-go');
+    let file = null;
+    let drawSeq = 0;
+
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    function close() {
+        URL.revokeObjectURL(img.src);
+        backdrop.remove();
+        document.body.classList.remove('modal-open-custom');
+        document.removeEventListener('keydown', onKey);
+        restoreBackground();
+        if (opener?.isConnected) opener.focus?.();
+    }
+    const canShare = () => !!navigator.canShare?.({ files: [file] });
+    async function draw() {
+        const seq = ++drawSeq;
+        go.disabled = true;
+        try {
+            const withNote = !!backdrop.querySelector('#share-with-note')?.checked;
+            const blob = await shareCardBlob(mode, r, { withNote });
+            if (seq !== drawSeq || !backdrop.isConnected) return;
+            file = new File([blob], name, { type: 'image/png' });
+            URL.revokeObjectURL(img.src);
+            img.src = URL.createObjectURL(blob);
+            go.textContent = canShare() ? '分享' : '下載圖片';
+            go.disabled = false;
+        } catch (e) {
+            if (seq === drawSeq) showFailureToast('產生圖卡', e);
+        }
+    }
+    async function send() {
+        if (!canShare()) {
+            downloadFile(file, name);
+            showToast('圖卡已下載');
+            return;
+        }
+        try {
+            await navigator.share({ files: [file] });
+        } catch (e) {
+            // AbortError = 使用者自己關掉分享選單。其他情況（系統不准）改成下載。
+            if (e.name !== 'AbortError') downloadFile(file, name);
+        }
+    }
+    go.addEventListener('click', send);
+    backdrop.querySelector('#share-with-note')?.addEventListener('change', draw);
+    backdrop.querySelector('.modal-close').addEventListener('click', close);
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
+    document.addEventListener('keydown', onKey);
+    backdrop.querySelector('.modal-close').focus();
+    draw();
+}
+
+function downloadFile(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// ─── 風味練習（#/cards） ─────────────────────────────────────────────────────
+// 閃卡：先回想、再翻面、自評。間隔複習用固定的盒子（Leitner）：記得就往下一盒、隔更久再出現。
+// 進度只存在這台裝置。說明文字是自己寫的日常描述，不取自 SCA 風味輪或 WCR 詞典。
+const FLASHCARDS = [
+    ['檸檬', '風味', '尖而亮的酸，帶果皮的清香。', '切開檸檬，先聞皮、再聞果肉。'],
+    ['橘子', '風味', '圓一點的酸，甜味跟得很近。', '剝橘子時噴出來的皮油。'],
+    ['葡萄柚', '風味', '酸裡帶一點苦，尾巴乾爽。', '帶白膜的葡萄柚果肉。'],
+    ['草莓', '風味', '甜香明顯，像果醬。', '草莓果醬和新鮮草莓各聞一次，比較差別。'],
+    ['藍莓', '風味', '深色莓果的甜，帶一點酒感。', '壓碎的藍莓，或藍莓乾。'],
+    ['黑莓', '風味', '比藍莓更沉，酸和澀都多一點。', '黑莓或桑椹。'],
+    ['桃子', '風味', '軟的甜，香氣像絨毛。', '熟透的水蜜桃皮。'],
+    ['杏桃', '風味', '桃子加一點酸，口感偏厚。', '杏桃乾。'],
+    ['櫻桃', '風味', '深紅水果的甜，微微的杏仁味。', '新鮮櫻桃靠近核的地方。'],
+    ['鳳梨', '風味', '很亮的酸甜，容易聯想到發酵。', '熟鳳梨的心和外圈，比較酸度。'],
+    ['芒果', '風味', '濃厚的熱帶甜香，酸度低。', '熟芒果靠近皮的果肉。'],
+    ['百香果', '風味', '香氣衝、酸度高，一聞就認得。', '現挖的百香果汁。'],
+    ['茉莉', '風味', '輕的白花香，吐氣時最清楚。', '茉莉綠茶，放溫再聞。'],
+    ['玫瑰', '風味', '甜的花香，帶一點粉感。', '玫瑰花茶或玫瑰醬。'],
+    ['桂花', '風味', '花香裡有杏桃和蜂蜜。', '桂花釀。'],
+    ['蜂蜜', '風味', '柔和的甜，尾巴帶花香。', '同一匙蜂蜜，直接吃和泡溫水各一次。'],
+    ['焦糖', '風味', '糖加熱後的甜，帶一點苦。', '把白糖煮到琥珀色時的氣味。'],
+    ['黑糖', '風味', '比焦糖厚，像糖蜜。', '黑糖塊。'],
+    ['杏仁', '風味', '乾淨的堅果香，微甜。', '生杏仁和烤過的杏仁，比較差別。'],
+    ['榛果', '風味', '油脂感的堅果香，偏甜。', '烤榛果，或榛果醬。'],
+    ['花生', '風味', '厚實的烘烤堅果味。常見於烘焙不足時的生花生味。', '生花生和熟花生各一顆。'],
+    ['牛奶巧克力', '風味', '甜、奶、可可混在一起，苦味低。', '牛奶巧克力在舌面上慢慢化開。'],
+    ['黑巧克力', '風味', '可可的苦和一點果酸。', '70% 以上的黑巧克力。'],
+    ['肉桂', '風味', '溫暖的甜辛香。', '肉桂棒折斷的地方。'],
+    ['丁香', '風味', '強而集中的辛香，帶一點麻。', '一顆丁香就夠，靠近就聞得到。'],
+    ['胡椒', '風味', '乾的辛香，刺激鼻腔。', '現磨黑胡椒。'],
+    ['薄荷', '風味', '涼感比味道先到。', '揉過的薄荷葉。'],
+    ['茶感', '風味', '輕、乾淨，尾巴有一點收斂。', '沖得淡一點的紅茶。'],
+    ['青草', '風味', '剛割過的草味。太明顯時常是烘焙不足。', '折斷的草莖。'],
+    ['菸草味', '風味', '乾燥葉子的甜與煙燻感。', '未點燃的菸絲，或濃的普洱茶。'],
+    ['過萃', '沖煮問題', '苦、乾、澀留在舌頭後段。', '磨粗一點，或縮短時間。'],
+    ['萃取不足', '沖煮問題', '尖酸、鹹、空，尾韻很快就沒了。', '磨細一點，或拉長時間。'],
+    ['澀感', '口感', '嘴巴裡發乾、發皺。是觸感，不是味道。', '泡過久的紅茶，專心感覺臉頰內側。'],
+    ['酸和澀', '分辨', '酸讓口水變多，澀讓嘴巴變乾。', '檸檬水和濃紅茶輪流喝。'],
+    ['苦和澀', '分辨', '苦是舌頭嚐到的味道，澀是整個口腔的觸感。', '黑巧克力和沒熟的香蕉。'],
+    ['尾韻', '用語', '吞下之後留在嘴裡的味道，看長短，也看舒不舒服。', '吞下後默數，記下幾秒還嚐得到。'],
+    ['清晰度', '用語', '每個味道分得開，不混在一起。', '同一支豆放涼後再喝一次，看味道有沒有糊掉。'],
+    ['平衡', '用語', '沒有一項特別搶，合在一起舒服。', '喝完馬上問自己：最先想到的是哪一項？'],
+    ['悶蒸', '沖煮', '第一注少量的水，讓粉裡的氣體先跑掉，之後吃水才均勻。', '看粉床冒泡多不多；越新鮮的豆子冒越多。'],
+    ['粉水比', '沖煮', '粉和水的重量比。1:15 是 1 g 粉配 15 g 水，數字越大越淡。', '同一支豆沖 1:14 和 1:17，比較濃淡。'],
+    ['水洗', '處理法', '去掉果肉再乾燥，味道通常乾淨、酸比較亮。', '找同產區的水洗和日曬一起喝。'],
+    ['日曬', '處理法', '帶著果肉一起曬乾，甜感和果香較重。', '和水洗並排聞乾香，最容易分。'],
+    ['蜜處理', '處理法', '留一部分果膠去乾燥，介於水洗和日曬之間，甜感較明顯。', '留意甜感的厚度。'],
+    ['厭氧發酵', '處理法', '在缺氧的桶子裡發酵，香氣強烈，常有酒香或熱帶水果味。', '先聞再喝，比較香氣和味道差多少。'],
+].map(([front, topic, back, practice]) => ({ id: `term:${front}`, front, topic, back, practice }));
+
+const CARDS_KEY = 'coffee-review:cards';
+// 第 n 盒隔幾天再出現。0 = 還沒記住，今天就再來一次。
+const CARD_BOX_DAYS = [0, 1, 3, 7, 14, 30];
+const CARDS_PER_ROUND = 10;
+
+function localDayNumber(d = new Date()) {
+    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+}
+
+function loadCardProgress() {
+    try {
+        const v = JSON.parse(localStorage.getItem(CARDS_KEY));
+        return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveCardProgress(progress) {
+    try {
+        localStorage.setItem(CARDS_KEY, JSON.stringify(progress));
+    } catch { /* 存不了就只在這次有效 */ }
+}
+
+// 記得 → 下一盒；模糊 → 留在原盒、明天再來；忘了 → 回到第 0 盒，這一輪最後再出現一次。
+function gradeCard(entry, grade, today) {
+    const box = Number.isInteger(entry?.box) ? Math.min(Math.max(entry.box, 0), CARD_BOX_DAYS.length - 1) : 0;
+    if (grade === 'again') return { box: 0, due: today };
+    if (grade === 'hard') return { box, due: today + 1 };
+    const next = Math.min(box + 1, CARD_BOX_DAYS.length - 1);
+    return { box: next, due: today + CARD_BOX_DAYS[next] };
+}
+
+// 這一輪的卡：到期的先（越早到期越前面），不夠再補沒看過的。
+function pickCards(cards, progress, today, { limit = CARDS_PER_ROUND, random = Math.random } = {}) {
+    const seen = c => Number.isFinite(progress[c.id]?.due); // 存壞的當作沒看過
+    const due = cards.filter(c => seen(c) && progress[c.id].due <= today)
+        .sort((a, b) => progress[a.id].due - progress[b.id].due);
+    const fresh = cards.filter(c => !seen(c))
+        .map(card => ({ card, order: random() }))
+        .sort((a, b) => a.order - b.order)
+        .map(x => x.card);
+    return [...due, ...fresh].slice(0, limit);
+}
+
+// 用自己的記錄出題：看豆子資訊，回想當時記下的風味。沒有記風味的不出。
+function recordCards(records) {
+    return flattenSessionCups(records).flatMap(r => {
+        const names = [...new Set(recordFlavorLeafIds(r).map(decodeFlavorMeta).filter(Boolean).map(m => m.name))];
+        const title = r.bean_name || r.item_ordered;
+        if (!names.length || !title) return [];
+        const info = [r.origin, r.process, r.roast].filter(Boolean).join(' · ');
+        return [{
+            id: `rec:${r.id}`, front: title, topic: '我的記錄',
+            hint: [info, fmtDate(recordDateIso(r))].filter(Boolean).join(' · '),
+            back: names.join('、'), practice: r.notes || '', href: recordHref(r),
+        }];
+    });
+}
+
+const CARD_DECKS = [['terms', '咖啡詞彙'], ['records', '我的記錄']];
+
+function cardMarkup(card, flipped) {
+    const question = card.id.startsWith('rec:') ? '當時喝到哪些風味？' : card.topic === '風味' ? '這是什麼感覺？' : '是什麼意思？';
+    return `<article class="card flashcard" aria-live="polite">
+        <span class="flashcard-topic">${escapeHtml(card.topic)}</span>
+        <h3 class="flashcard-front">${escapeHtml(card.front)}</h3>
+        ${card.hint ? `<p class="flashcard-hint">${escapeHtml(card.hint)}</p>` : ''}
+        ${flipped ? `<div class="flashcard-back">
+            <p class="flashcard-answer">${escapeHtml(card.back)}</p>
+            ${card.practice ? `<p class="flashcard-practice"><i class="bi ${card.href ? 'bi-journal-text' : 'bi-cup-hot'}" aria-hidden="true"></i><span>${escapeHtml(card.practice)}</span></p>` : ''}
+            ${card.href ? `<a class="flashcard-link" href="${escapeHtml(card.href)}">看這筆記錄</a>` : ''}
+        </div>` : `<p class="flashcard-question">${question}</p>`}
+    </article>
+    ${flipped ? `<div class="flashcard-grades" role="group" aria-label="記得多少">
+        <button type="button" class="btn btn-outline-secondary" data-grade="again">忘了</button>
+        <button type="button" class="btn btn-outline-secondary" data-grade="hard">模糊</button>
+        <button type="button" class="btn btn-primary" data-grade="good">記得</button>
+    </div>` : '<button type="button" class="btn btn-primary flashcard-flip" id="card-flip">先想一下，再翻面</button>'}`;
+}
+
+// 還沒到期的裡面最早的那張是幾天後；沒有就是 null。
+function daysUntilNextCard(cards, progress, today) {
+    const days = cards.map(c => progress[c.id]?.due - today).filter(n => n > 0);
+    return days.length ? Math.min(...days) : null;
+}
+
+// decks.records 是 null = 記錄讀不到。
+function mountFlashcards(root, decks) {
+    let today = localDayNumber();
+    const progress = loadCardProgress();
+    const s = { deck: 'terms', queue: [], total: 0, done: 0, flipped: false };
+    const start = deck => {
+        today = localDayNumber(); // 開著過了午夜，換題組或再來一輪就用新的日期
+        s.deck = deck;
+        s.queue = pickCards(decks[deck] || [], progress, today);
+        s.total = s.queue.length;
+        s.done = 0;
+        s.flipped = false;
+    };
+    const emptyText = () => {
+        if (s.deck === 'records' && !decks.records) return '讀不到記錄，請重新整理再試一次。';
+        if (s.deck === 'records' && !decks.records.length) return '還沒有記過風味的記錄。評分時展開「香氣」或「風味」就能勾選。';
+        if (s.total) return `這一輪 ${s.total} 張都看完了。`;
+        return `今天沒有要複習的，下一張在 ${daysUntilNextCard(decks[s.deck], progress, today)} 天後。`;
+    };
+    const draw = focus => {
+        const card = s.queue[0];
+        const more = !card && pickCards(decks[s.deck] || [], progress, today).length > 0;
+        root.innerHTML = `${brewBackHeader('#/me', '風味練習')}
+            <div class="flashcard-bar">
+                <div class="stats-toggle" role="group" aria-label="題目來源">${CARD_DECKS.map(([id, label]) =>
+        `<button type="button" class="stats-toggle-btn" data-deck="${id}" aria-pressed="${id === s.deck}">${label}</button>`).join('')}</div>
+                ${s.total ? `<span class="flashcard-count">${s.done} / ${s.total}</span>` : ''}
+            </div>
+            ${card ? cardMarkup(card, s.flipped) : `<div class="empty-state">
+                <i class="bi ${s.total ? 'bi-check-circle' : 'bi-cup-hot'}"></i><p>${emptyText()}</p>
+                ${more ? '<button type="button" class="btn btn-primary btn-sm" id="card-more">再來一輪</button>' : ''}
+            </div>`}`;
+        if (focus) root.querySelector(focus)?.focus();
+    };
+    // 監聽掛在這一次的容器上，重畫內容不會疊加。
+    root.onclick = e => {
+        const deck = e.target.closest('[data-deck]')?.dataset.deck;
+        if (deck) { start(deck); draw(`[data-deck="${deck}"]`); return; }
+        if (e.target.closest('#card-more')) { start(s.deck); draw('#card-flip'); return; }
+        if (e.target.closest('#card-flip')) { s.flipped = true; draw('[data-grade="good"]'); return; }
+        const grade = e.target.closest('[data-grade]')?.dataset.grade;
+        if (!grade) return;
+        const card = s.queue.shift();
+        progress[card.id] = gradeCard(progress[card.id], grade, localDayNumber());
+        saveCardProgress(progress);
+        if (grade === 'again') s.queue.push(card);
+        else s.done += 1;
+        s.flipped = false;
+        draw('#card-flip');
+    };
+    start('terms');
+    draw();
+}
+
+async function viewFlashcards(root) {
+    if (renderAccessGate(root)) return;
+    const isCurrent = captureRoute();
+    root.innerHTML = '<div class="empty-state"><i class="bi bi-hourglass-split"></i>讀取中…</div>';
+    // 讀不到記錄時，咖啡詞彙照樣能練。
+    const records = await api.listRecords({ type: 'all', withSearch: true }).catch(e => {
+        console.error(e);
+        return null;
+    });
+    if (!isCurrent()) return;
+    const host = document.createElement('div');
+    root.replaceChildren(host);
+    mountFlashcards(host, { terms: FLASHCARDS, records: records && recordCards(records) });
 }
 
 // ─── View: record form (沖煮 / 品鑑) ─────────────────────────────────────────
@@ -6188,6 +6702,7 @@ function renderSessionCupDetail(c) {
                 ${rows.length ? `<dl class="detail-list">
                     ${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
                 </dl>` : ''}
+                ${radarMarkup('session_cup', c)}
                 ${renderDetailAdjustments('session_cup', c)}
                 ${renderDetailDefectsNotes(c)}
             </div>

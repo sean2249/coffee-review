@@ -15,6 +15,7 @@ section for the area you are about to change.
 | `#/session/<id>` / `#/session/<id>/edit` | 杯測場次 detail (ranking + per-cup) / edit form |
 | `#/shops` / `#/shops/<id>` | Shop registry + per-shop records + 我的店家筆記 |
 | `#/me` | 設定 (code still says account): email card + 外觀 (theme, `public/theme.js`) + list of 我的數據 (→ `#/stats`, which lights up 設定 in the nav), 加入主畫面, 登出 (#172, #164) |
+| `#/cards` | 風味練習: spaced flash cards (coffee terms, or the user's own records); progress is in localStorage |
 | `#/plans` / `#/plans/<id>` | 沖煮計劃 list (mine + 4 built-in V60) / read-only detail |
 | `#/plans/new[?from=<id>]` / `#/plans/<id>/edit` | Brew plan editor; `from` copies a plan (複製成我的) |
 
@@ -191,6 +192,8 @@ Places that show a tier today (keep this list current):
 | 沖煮 / 品鑑 detail page | `renderRecordDetail` | `.tier-badge.is-tint` |
 | 杯測 form: collapsed cup score summary | `refreshSessionSummaries` | `#cup-score-summary` |
 | 杯測 detail: per-cup score, ranking | `renderSessionCupDetail`, `renderCupRanking` | `.session-cup-score`, `.cup-ranking-score` |
+| 雷達圖 (detail pages, #24) | `radarMarkup` | `.radar` |
+| Share card (canvas, #35) | `drawShareCard` | reads `--tier-bg` / `--tier-fg` from a probe element |
 | 杯測 reveal cards | `renderRevealCardHead` | `.reveal-cup-medal` |
 
 `tests/tier-palette.test.js` fails if a tier gets a color property, if `app.js` reads

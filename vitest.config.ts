@@ -12,6 +12,9 @@ const triggers = readFileSync(fileURLToPath(new URL('./schema/triggers.sql', imp
 //   app     既有的前端測試。environment 是 node 而非 jsdom——tests/load-app.js
 //           自己開一個乾淨的 JSDOM window 跑 app.js（classic script）。
 //   worker  Hono 路由跑在真的 workerd 裡，配 miniflare 的本地 D1。
+// 使用者在台灣；UTC 的 CI 會漏掉「早上 8 點前算成前一天」這種錯。
+process.env.TZ = 'Asia/Taipei';
+
 export default defineConfig({
     test: {
         projects: [

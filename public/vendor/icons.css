@@ -61,6 +61,7 @@
 .bi-info-circle::before { content: "\f431"; }
 .bi-journal-plus::before { content: "\f442"; }
 .bi-journal-text::before { content: "\f444"; }
+.bi-lightbulb::before { content: "\f46b"; }
 .bi-lock::before { content: "\f47b"; }
 .bi-music-note-beamed::before { content: "\f49e"; }
 .bi-pencil::before { content: "\f4cb"; }
